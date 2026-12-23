@@ -4,7 +4,7 @@ Big-endian. Lengths are signed longs, 76800 to the inch, with y pointing down.
 Angles are radians times 10000. Anything marked **?** is a guess.
 
 This was worked out from sample files and from the code in PDraw 3.03 (511184
-bytes, from [Aminet](https://aminet.net/package/gfx/edit/PDRAW3-303)). Offsets
+bytes, from [Aminet](https://aminet.net/package/gfx/edit/PDRAW3-303)). It was then checked against files PDraw made and pages it printed. Offsets
 are into that file: 0x6f4cc writes a clip object, 0x39552 prints an object and
 0x51dd6 prints a gradient. `pdpsprlg` is the PostScript prologue it sends.
 
@@ -72,9 +72,59 @@ field, so it picks up the top byte of the width.
 
 ## Documents
 
-A header with `Professional Draw V2.0` or `V3.03` at offset 4, then chunks that
-are copies of the program's structs, including stale pointers: `PENV` settings,
-`PDOC` title and author, `PPAG` page, `PBOX` object, `PSGR` its geometry with
-three 32 byte colour names, `PBMG` bitmap, `PEPS` EPS. Struct sizes differ
-between versions, and the length fields don't cover everything that follows, so
-the reader in PDraw has to be followed.
+`08 08 09` and a version byte, a NUL terminated `Professional Draw V2.0` or
+`V3.03`, padding, and at 104 the version again as a u16: 2001 or 3000.
+
+| Byte 3 | Written by | Object, colour and page sizes |
+|--------|------------|-------------------------------|
+| 0x0E | 2.0 | 154, 72, 86 |
+| 0x0F | 3.03 | 198, 72, 102; given as 3 u32 at 106, then 12 zero bytes |
+
+The rest is chunks of tag, u32 length, data, and a u32 checksum that the length
+includes. The checksum is the sum of every byte since the header, as signed
+bytes, including the tags, lengths and earlier checksums. The data is copies of
+the program's structs, with stale pointers and leftover memory.
+
+    PENV PDOC  page  page*  PBMG*  checksum
+    page: PPAG (PBOX [PSGR | PEPS])*
+
+The first page is the artboard around the others and isn't counted in PDOC.
+
+| Tag  | Data |
+|------|------|
+| PENV | settings, then at 370 (2.0) or 452 (3.03) a u16 count of colours, the colours, and more settings |
+| PDOC | 258 bytes with the title at 4 and author at 90, u16 page count, u16 bitmap count |
+| PPAG | page struct with u16 number at 12, width at 14, height at 18, then 4 margins; u16 object count |
+| PBOX | object struct |
+| PSGR | geometry, if flag 0x800 is set |
+| PEPS | 536 bytes naming an EPS file, if flag 0x10000 is set and 0x800 isn't |
+| PBMG | 300 bytes naming a bitmap file, used by objects with flag 0x8 |
+
+Colour: name at 14, u16 R, G, B in 0-15 at 46.
+
+Object, where fields work as in clips unless noted:
+
+| Offset | Field |
+|--------|-------|
+| 12 | VBOX |
+| 28 | DBOX |
+| 64 | u8 fill: 0 none, 1 solid, 2 gradient |
+| 65 | u8 line style |
+| 66 | u32 line width |
+| 72 | 3 pairs of dash and gap lengths |
+| 96 | u32 flags |
+| 104, 120, 154 | line, fill and gradient colours: s16 index, then u8 R, G, B; -1 = not in the palette |
+| 136 | baseline start and end |
+| 152 | character code |
+| 170 | u8 gradient kind |
+| 172 | s16 centre x, y |
+| 176 | s16 gradient angle in tenths of a degree |
+| 178 | u16 gradient steps |
+
+The gradient fields, from 154, are only in 3.x. Before that, blends were drawn as
+separate objects.
+
+PSGR: u16 7 = ellipse, 8 = Bezier, 9 = grid, u16 knot count, geometry as in clip
+DATA without its count, then 32 byte names of the line and fill colours, and in
+3.x the gradient colour. 3.03 leaves that last name out of the length, so work
+the size out instead. Colours are found by name; the indexes can be out of date.

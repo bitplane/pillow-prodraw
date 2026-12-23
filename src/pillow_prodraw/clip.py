@@ -15,6 +15,7 @@ MAGIC = b"PDPF"
 # Object flags
 CLOSED = 0x00000010
 COMPOUND = 0x00028000  # a contour of a shape made of several, such as a letter
+TEXT = 0x00020000
 COMPOUND_START = 0x00002000
 COMPOUND_END = 0x00000400
 
@@ -101,12 +102,35 @@ def accepts(prefix):
     return prefix[:4] == MAGIC and prefix[8:12] in (b"COLR", b"CFIN")
 
 
-def _rgb(levels):
+def rgb(levels):
     return tuple(min(level, 15) * 17 for level in levels)
 
 
-def _text(data):
+def text(data):
     return data.split(b"\0")[0].decode("latin-1")
+
+
+def _fields(tag, data, layout):
+    if len(data) < struct.calcsize(layout):
+        raise FormatError(f"{tag!r} chunk is too short")
+    return struct.unpack_from(layout, data)
+
+
+def shape(kind, data):
+    """Read the geometry of an object."""
+    if kind == b"BEZ4":
+        (count,) = _fields(kind, data, ">H")
+        values = _fields(kind, data, f">2x{count * 6}i")
+        points = list(zip(values[::2], values[1::2], strict=True))
+        return Bezier([tuple(points[i : i + 3]) for i in range(0, len(points), 3)])
+    if kind == b"CIRC":
+        # The last two values are the ends of an arc, which printing ignores.
+        x, y, across, down, angle = _fields(kind, data, ">5i")
+        return Ellipse((x, y), (abs(across), abs(down)), angle / ANGLE_SCALE)
+    if kind == b"GRID":
+        *values, rows, columns = _fields(kind, data, ">8i2H")
+        return Grid(list(zip(values[::2], values[1::2], strict=True)), rows, columns)
+    raise FormatError(f"Unknown object type {kind!r}")
 
 
 class _Parser:
@@ -147,20 +171,14 @@ class _Parser:
 
     def unpack(self, tag, layout):
         """Read a required chunk that starts with these fields."""
-        return self.fields(tag, self.expect(tag), layout)
-
-    @staticmethod
-    def fields(tag, data, layout):
-        if len(data) < struct.calcsize(layout):
-            raise FormatError(f"{tag!r} chunk is too short")
-        return struct.unpack_from(layout, data)
+        return _fields(tag, self.expect(tag), layout)
 
     def file(self):
         colours = {}
         while self.tag == b"COLR":
-            name, rgb = self.colour()
-            self.palette.append(rgb)
-            colours[name] = rgb
+            name, levels = self.colour()
+            self.palette.append(levels)
+            colours[name] = levels
         self.expect(b"CFIN")
         clips = []
         while self.tag == b"CLIP":
@@ -172,16 +190,16 @@ class _Parser:
 
     def colour(self):
         self.expect(b"COLR")
-        name = _text(self.expect(b"CNAM"))
-        rgb = _rgb(self.unpack(b"SRGB", ">3H"))
+        name = text(self.expect(b"CNAM"))
+        levels = rgb(self.unpack(b"SRGB", ">3H"))
         # Print separations and screens, which RGB output has no use for.
         while self.tag in (b"PYMC", b"YMCK", b"CFLG", b"CSCR", b"FSCR"):
             self.advance()
-        return name, rgb
+        return name, levels
 
     def clip(self):
         self.expect(b"CLIP")
-        name = _text(self.expect(b"CLNM"))
+        name = text(self.expect(b"CLNM"))
         self.expect(b"VBOX")
         self.expect(b"DBOX")
         objects = []
@@ -194,7 +212,7 @@ class _Parser:
         """Read the inline colour that stands in for one missing from the palette."""
         if self.tag != inline_tag:
             return None
-        return _rgb(self.unpack(inline_tag, ">3B"))
+        return rgb(self.unpack(inline_tag, ">3B"))
 
     def indexed(self, index, inline):
         if inline is not None:
@@ -211,12 +229,12 @@ class _Parser:
 
         inline = self.paint(b"LCOL")
         line = self.expect(b"LINE")
-        index, style, low_style, width = self.fields(b"LINE", line, ">HBBi")
+        index, style, low_style, width = _fields(b"LINE", line, ">HBBi")
         line_colour = self.indexed(index, inline)
         # PDraw 3 writes the style in the high byte, and the top byte of the
         # width, which is always 0, in the low one.
         style = style or low_style
-        dashes = list(self.fields(b"LINE", line, ">8x6i")) if len(line) >= 32 else []
+        dashes = list(_fields(b"LINE", line, ">8x6i")) if len(line) >= 32 else []
 
         inline = self.paint(b"FCOL")
         index, fill = self.unpack(b"FILL", ">HH")
@@ -229,10 +247,10 @@ class _Parser:
         if self.tag == b"STXT":
             character = self.unpack(b"STXT", ">16xc")[0].decode("latin-1")
 
-        shape = self.shape(kind, self.expect(b"DATA"))
+        geometry = shape(kind, self.expect(b"DATA"))
         self.expect(b"OEND")
         return DrawObject(
-            shape=shape,
+            shape=geometry,
             bounds=bounds,
             flags=flags,
             line_colour=line_colour,
@@ -254,18 +272,3 @@ class _Parser:
             centre=(x / 1000, y / 1000),
             angle=angle / ANGLE_SCALE * 57.29577951308232,
         )
-
-    def shape(self, kind, data):
-        if kind == b"BEZ4":
-            (count,) = self.fields(kind, data, ">H")
-            values = self.fields(kind, data, f">2x{count * 6}i")
-            points = list(zip(values[::2], values[1::2], strict=True))
-            return Bezier([tuple(points[i : i + 3]) for i in range(0, len(points), 3)])
-        if kind == b"CIRC":
-            # The last two values are the ends of an arc, which printing ignores.
-            x, y, across, down, angle = self.fields(kind, data, ">5i")
-            return Ellipse((x, y), (abs(across), abs(down)), angle / ANGLE_SCALE)
-        if kind == b"GRID":
-            *values, rows, columns = self.fields(kind, data, ">8i2H")
-            return Grid(list(zip(values[::2], values[1::2], strict=True)), rows, columns)
-        raise FormatError(f"Unknown object type {kind!r}")

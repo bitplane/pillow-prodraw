@@ -10,6 +10,7 @@ Import this module to register the format with Pillow::
 """
 
 from pillow_prodraw.clip import Clip, ClipFile, FormatError
-from pillow_prodraw.clip_image import ClipImageFile
+from pillow_prodraw.document import Document, Page
+from pillow_prodraw.image import ProDrawImageFile
 
-__all__ = ["Clip", "ClipFile", "ClipImageFile", "FormatError"]
+__all__ = ["Clip", "ClipFile", "Document", "FormatError", "Page", "ProDrawImageFile"]

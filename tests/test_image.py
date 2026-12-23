@@ -1,8 +1,4 @@
-"""Drawing clips through Pillow.
-
-Grids and gradients have no original sample yet, so those tests check the
-renderer against what PDraw's code says, not against PDraw's own files.
-"""
+"""Drawing clips through Pillow."""
 
 import io
 import itertools

@@ -8,7 +8,7 @@ import pytest
 from pillow_prodraw import clip
 
 DATA = Path(__file__).parent / "data"
-SAMPLES = ["Birds", "Christmas", "RibbonBorder", "Tennis", "MUS.clips", "Logo.clips", "avery.clp"]
+SAMPLES = ["Birds", "Christmas", "RibbonBorder", "Tennis", "MUS.clips", "Logo.clips", "avery.clp", "shapes.clips"]
 
 
 def chunk(tag, data=b""):

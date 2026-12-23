@@ -1,4 +1,4 @@
-"""Draws a clip the way Professional Draw prints it.
+"""Draws objects the way Professional Draw prints it.
 
 This follows PDraw 3.03's PostScript output and the prologue it sends: even-odd
 fills, stepped gradients, and lines only where they have a width.
@@ -128,7 +128,7 @@ def _strokes(item, contours, tolerance):
 
 
 def _paint(objects, tolerance):
-    """The fills and strokes that draw a clip, in order."""
+    """The fills and strokes that make up a drawing, in order."""
     for group in shapes(objects):
         # A compound object is painted as its first contour is.
         first = group[0]
@@ -147,10 +147,10 @@ def _paint(objects, tolerance):
             yield Stroke(list(_strokes(first, lines, tolerance)), first.line_colour)
 
 
-def measure(clip):
+def measure(objects):
     """The bounds of the ink, in file units, or None if there isn't any."""
     xs, ys = [], []
-    for paint in _paint(clip.objects, MEASURE_TOLERANCE):
+    for paint in _paint(objects, MEASURE_TOLERANCE):
         polygons = paint.polygons if isinstance(paint, Stroke) else [contour.points for contour in paint.contours]
         for polygon in polygons:
             xs.extend(point[0] for point in polygon)
@@ -158,14 +158,14 @@ def measure(clip):
     return (min(xs), min(ys), max(xs), max(ys)) if xs else None
 
 
-def render(clip, bounds, size):
-    """Draw the bounds of a clip onto white paper of a given size in pixels."""
+def render(objects, bounds, size):
+    """Draw an area of a drawing onto white paper of a given size in pixels."""
     width, height = size
     scale = (
         width * SUPERSAMPLE / max(1, bounds[2] - bounds[0]),
         height * SUPERSAMPLE / max(1, bounds[3] - bounds[1]),
     )
-    paints = list(_paint(clip.objects, 0.25 / max(scale)))
+    paints = list(_paint(objects, 0.25 / max(scale)))
     image = Image.new("RGB", size, PAPER)
     rows = max(1, BAND_PIXELS // (width * SUPERSAMPLE * SUPERSAMPLE))
     for top in range(0, height, rows):
