@@ -1,20 +1,20 @@
 # Test data
 
-Original files, used for format compatibility testing only. No claim of
-copyright is made over them.
+All of this was made for these tests, by running or driving the original Amiga
+programs. `sources/` has the scripts and the programs that made the parts.
 
-| File | Kind | Source |
-|------|------|--------|
-| Birds, Christmas, RibbonBorder, Tennis | clips, older colour records | [dexvert samples](http://sembiance.com/fileFormatSamples/image/professionalDraw/) |
-| MUS.clips, Logo.clips | clips, 3.x colour records | same |
-| avery.clp | clips, 3.x colour records | [Aminet gfx/edit/PDRAW3-303](https://aminet.net/package/gfx/edit/PDRAW3-303) |
-| Clown.pd, Diner.logo, TEXTBlend.folio | V2.0 documents | same |
-| shapes.pdraw, shapes.clips | V3.03 document and the same objects as clips | made with PDraw 3.03 by running `shapes.rexx` in it |
-| SailBoat, HandFlyer | V1.0 documents | [Professional Draw 2.0 disk 2](https://archive.org/details/commodore-amiga-applications-adf) |
-| Clown.page | V3.03 page file | Clown.pd saved by PDraw 3.03 |
-| bitmap.pdraw, eps.pdraw | V3.03 documents of 2 pages, using files that aren't here | made with PDraw 3.03 |
-| traced.clip | clips with SCLF and no boxes | made by Trace 2.01 from a test picture |
+| File | Kind | Made with |
+|------|------|-----------|
+| sunset.pdraw | V3.03 document | PDraw 3.03 running `sunset.rexx` |
+| harbour.pdraw, harbour.page, harbour.clips | V3.03 document of 2 pages, the first page by itself, and both as clips | PDraw 3.03 running `harbour.rexx` |
+| shapes.pdraw, shapes.clips | V3.03 document and the same objects as clips | PDraw 3.03 running `shapes.rexx` |
+| pictures.pdraw | V3.03 document of 2 pages, the second using bitmaps and an EPS file that aren't here | PDraw 3.03 running `pictures.rexx` |
+| boat-1.0.pdraw, boat-1.0.clips | V1.0 document and clips | PDraw 1.0, by hand with its own tools |
+| boat-2.0.pdraw, boat-2.0.clips | V2.0 document and clips | PDraw 2.0, from the 1.0 one with the sun in a colour of its own |
+| boat-2.0-alpha.pdraw | drawing by an alpha of 2.0 | that alpha, by hand |
+| Blocks.pdfont | font of 7 characters, used in harbour | `make_font.py`; PDraw 3.03 loads it |
+| traced.clip | clip with SCLF and no boxes, of white outlines | Trace 2.01, from `picture.iff` by `make_pictures.py` |
 | traced-resaved.clip | the same | loaded and saved by PDraw 3.03 |
 
-`printed/` holds what PDraw 3.03 prints for the documents: its colour PostScript,
+`printed/` holds what PDraw 3.03 prints for each page: its colour PostScript,
 drawn by Ghostscript at 1152 DPI with `-dUseFastColor=true` and shrunk 16 times.

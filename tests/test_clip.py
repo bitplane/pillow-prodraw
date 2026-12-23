@@ -4,21 +4,12 @@ import struct
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from pillow_prodraw import clip
 
 DATA = Path(__file__).parent / "data"
-SAMPLES = [
-    "Birds",
-    "Christmas",
-    "RibbonBorder",
-    "Tennis",
-    "MUS.clips",
-    "Logo.clips",
-    "avery.clp",
-    "shapes.clips",
-    "traced.clip",
-]
+SAMPLES = ["harbour.clips", "shapes.clips", "boat-1.0.clips", "boat-2.0.clips", "traced.clip"]
 
 
 def chunk(tag, data=b""):
@@ -64,26 +55,30 @@ def test_samples_parse(name):
 
 
 def test_names_and_colours():
-    parsed = clip.ClipFile.parse((DATA / "Tennis").read_bytes())
-    assert [item.name for item in parsed.clips] == ["TennisBall", "TennisCourt"]
+    parsed = clip.ClipFile.parse((DATA / "harbour.clips").read_bytes())
+    assert [item.name for item in parsed.clips] == ["Harbour", "New things"]
     assert parsed.colours["Yellow"] == (255, 255, 0)
-    assert parsed.colours["Grey 47%"] == (136, 136, 136)
+    assert parsed.colours["Grey 47%"] == (119, 119, 119)
 
 
 @pytest.mark.parametrize("name", SAMPLES)
 def test_dbox_is_the_size_of_the_geometry(name):
     for item in clip.ClipFile.parse((DATA / name).read_bytes()).clips:
         for each in item.objects:
-            if isinstance(each.shape, clip.Bezier):
-                points = [point for knot in each.shape.knots for point in knot]
+            if isinstance(each.shape, clip.Bezier) and each.character != " ":
+                across, down = zip(*(point for knot in each.shape.knots for point in knot), strict=True)
                 left, top, right, bottom = each.bounds
-                assert (max(x for x, _ in points), max(y for _, y in points)) == (right - left, bottom - top)
+                # The rectangle tool leaves room for half the line all round.
+                margin = min(across)
+                assert margin in (0, 134)
+                assert min(down) == margin
+                assert (max(across), max(down)) == (right - left - margin, bottom - top - margin)
 
 
 def test_letters_keep_their_characters():
-    logo = clip.ClipFile.parse((DATA / "Logo.clips").read_bytes()).clips[0]
-    characters = [item.character for item in logo.objects if item.character]
-    assert "".join(sorted(characters)) == "EIIIIIILLLLLTVVVV\xae"
+    clips = clip.ClipFile.parse((DATA / "harbour.clips").read_bytes()).clips
+    letters = ["".join(item.character for item in each.objects if item.character) for each in clips]
+    assert letters == ["PAD Oig", "ADO"]
 
 
 def test_inline_colour_replaces_palette_index():
@@ -96,7 +91,7 @@ def test_inline_colour_replaces_palette_index():
     assert parsed.angle == pytest.approx(45, abs=0.01)
 
 
-@pytest.mark.parametrize("name", ["RibbonBorder", "Tennis"])
+@pytest.mark.parametrize("name", ["boat-1.0.clips", "traced.clip"])
 def test_every_truncation_is_reported(name):
     data = (DATA / name).read_bytes()
     for length in range(len(data) - 7):
@@ -113,7 +108,7 @@ def test_scale_matches_what_professional_draw_makes_of_it():
     """Trace leaves out the boxes and says how many units it uses per inch."""
     ours = clip.ClipFile.parse((DATA / "traced.clip").read_bytes()).clips[0]
     theirs = clip.ClipFile.parse((DATA / "traced-resaved.clip").read_bytes()).clips[0]
-    assert (ours.name, len(ours.objects)) == (theirs.name, 2)
+    assert (ours.name, len(ours.objects)) == (theirs.name, 4)
     for a, b in zip(ours.objects, theirs.objects, strict=True):
         assert a.bounds == pytest.approx(b.bounds, abs=1)
         for knot, other in zip(a.shape.knots, b.shape.knots, strict=True):
@@ -155,3 +150,21 @@ def test_bad_scale_is_refused():
     data = clip_file().replace(chunk(b"CLIP"), chunk(b"CLIP") + chunk(b"SCLF", bytes(8)))
     with pytest.raises(clip.FormatError, match="scale"):
         clip.ClipFile.parse(data)
+
+
+def test_font():
+    with Image.open(DATA / "Blocks.pdfont") as image:
+        sizes = {}
+        for frame in range(image.n_frames):
+            image.seek(frame)
+            sizes[image.info["name"]] = image.size
+            assert image.convert("L").getextrema()[0] == (255 if image.info["name"] == " " else 0)
+        assert list(sizes) == [" ", "A", "D", "O", "P", "g", "i"]
+        assert len({height for _, height in sizes.values()}) == 1
+        assert sizes["A"][0] == 50  # 2800 / 4080 of 72 points
+
+
+def test_version_1_leaves_out_unused_dashes():
+    first, second = (clip.ClipFile.parse((DATA / f"boat-{version}.clips").read_bytes()) for version in ("1.0", "2.0"))
+    assert [item.dashes for item in first.clips[0].objects] == [[]] * 5 + [[8533, 8533, 0, 0, 0, 0]]
+    assert second.clips[0].objects[5].dashes == first.clips[0].objects[5].dashes

@@ -24,7 +24,7 @@ def draw(*objects, size=(100, 100)):
     return image
 
 
-@pytest.mark.parametrize("name", [name for name in SAMPLES if name != "traced.clip"])  # that one is white on white
+@pytest.mark.parametrize("name", [name for name in SAMPLES if name != "traced.clip"])  # that one is white outlines
 def test_samples_draw(name):
     with Image.open(DATA / name) as image:
         assert image.format == "PRODRAW"
@@ -34,23 +34,24 @@ def test_samples_draw(name):
 
 
 def test_frames_are_clips():
-    with Image.open(DATA / "Tennis") as image:
-        assert (image.n_frames, image.tell(), image.info["name"]) == (2, 0, "TennisBall")
-        ball = image.copy()
+    with Image.open(DATA / "harbour.clips") as image:
+        assert (image.n_frames, image.tell(), image.info["name"]) == (2, 0, "Harbour")
+        harbour = image.copy()
         image.seek(1)
-        assert image.info["name"] == "TennisCourt"
-        assert image.size != ball.size
+        assert image.info["name"] == "New things"
+        assert image.size != harbour.size
         with pytest.raises(EOFError):
             image.seek(2)
         image.seek(0)
-        assert image.tobytes() == ball.tobytes()
+        assert image.tobytes() == harbour.tobytes()
 
 
-def test_tennis_ball_colours():
-    with Image.open(DATA / "Tennis") as image:
-        image.load(size=(200, 200))
-        assert image.getpixel((100, 60)) == (255, 255, 0)
-        assert image.getpixel((1, 1)) == WHITE
+def test_harbour_colours():
+    with Image.open(DATA / "harbour.clips") as image:
+        assert image.size == (433, 288)
+        assert image.getpixel((353, 58)) == (255, 255, 0)  # the sun
+        assert image.getpixel((200, 10)) == (0, 255, 255)  # the sky
+        assert image.getpixel((10, 280)) == (0, 0, 255)  # the sea
 
 
 def test_inch_is_dpi_pixels():
@@ -62,7 +63,7 @@ def test_inch_is_dpi_pixels():
 
 @pytest.mark.parametrize("options", [{"size": (0, 5)}, {"size": (5,)}, {"dpi": -1}, {"size": (5, 5), "dpi": 72}])
 def test_bad_options(options):
-    with Image.open(DATA / "Tennis") as image, pytest.raises(ValueError):
+    with Image.open(DATA / "harbour.clips") as image, pytest.raises(ValueError):
         image.load(**options)
 
 
@@ -132,7 +133,7 @@ def test_dashes_leave_gaps():
 
 
 def test_truncated_file_is_not_an_image():
-    data = (DATA / "Tennis").read_bytes()[:-20]
+    data = (DATA / "harbour.clips").read_bytes()[:-20]
     with pytest.raises(Image.UnidentifiedImageError):
         Image.open(io.BytesIO(data))
 

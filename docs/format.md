@@ -23,16 +23,16 @@ length 0. A file is a palette followed by any number of named drawings:
 | CNAM | colour name, NUL terminated, padded to even |
 | SRGB | 4 u16: R, G, B in 0-15, then 0 |
 | PYMC | 4 u16: Y, M, C, K in 0-1023 |
-| YMCK | as PYMC, with black separated out; 3.x only |
+| YMCK | as PYMC, with black separated out; not in 1.0 |
 | CFLG | u16 flags **?** |
 | CSCR | u16 halftone angle, u16 density |
-| FSCR | the same as two Motorola FFP floats; 3.x only |
+| FSCR | the same as two Motorola FFP floats; not in 1.0 |
 | SCLF | s32 units per inch for x and y, when not 76800; scales geometry but not line widths. Written by Trace, which leaves out the boxes |
 | VBOX | x0, y0, x1, y1 of what can be seen, roughly |
-| DBOX | the same for the geometry including handles; DATA is relative to x0, y0 |
+| DBOX | the same for the geometry including handles; DATA is relative to x0, y0. Rectangles can have half the line width added all round, and a space has a box but one point |
 | OBJ  | `BEZ4`, `CIRC` or `GRID` |
 | OFLG | u32 flags, below |
-| LINE | u16 colour index, u8 style, u8 junk, u32 width, then in 3.x 3 pairs of dash and gap lengths, ended by a 0 dash |
+| LINE | u16 colour index, u8 style, u8 junk, u32 width, then pairs of dash and gap lengths: 1.0 writes the ones in use, later versions always 3, ended by a 0 dash |
 | FILL | u16 colour index, u16 0 = none, 1 = solid or gradient |
 | GRAD | u16 end colour, u16 1 = radial, 2 = linear, u16 steps, s16 centre x, y as -1000 to 1000 across DBOX, u32 angle |
 | STXT | baseline start and end points, character code, one more byte **?** |
@@ -42,6 +42,9 @@ PDraw's reader (0x70438, objects at 0x70c22) takes the chunks of a clip or objec
 in any order and skips unknown ones. If either box of an object is missing, DATA
 is relative to the clip, not DBOX. A colour index that isn't in the palette is
 black. A closed path's first knot takes its handles from the last one.
+
+A clip starts at 0, 0, so its boxes give its size. PDraw writes VBOX without the
+handles, but doesn't mind if they're in it.
 
 Soft-Logik's `Convert` finds the same points in every sample, apart from turning
 ellipses into curves.
@@ -73,8 +76,8 @@ Colour lists are `PPCF`, u32 file size, COLR groups and CFIN.
 
 Fonts (`.pdfont`) are `PDFF`, u32 file size, and then a clip per character with
 no palette or DBOX. CLNM is the character code, VBOX the width, and y is 0 at the
-baseline. Some end with KRNP: u16 count, then 4 byte kerning pairs. This package
-doesn't open either kind.
+baseline. Points are s16 rather than s32, at 4080 to the em. Some end with KRNP: u16
+count, then 4 byte kerning pairs, which aren't used here. Colour lists aren't opened.
 
 ## Printing
 
@@ -100,8 +103,11 @@ version again as a u16: 1015, 2001 or 3000.
 | 0x0E | 2.0 | 154, 72, 86 |
 | 0x0F | 3.03 | 198, 72, 102; given as 3 u32 at 106, then 12 zero bytes |
 
-An alpha of 2.0 wrote `V1.1` with 0x0E and 146 byte objects. PDraw 3.03 calls
-those corrupt, and they can't be read here either.
+An alpha of 2.0 wrote `V1.1` with 0x0E, and PDraw 2.0 and 3.03 call those corrupt,
+as it does files from 1.0.
+Colours are 64 bytes as in 1.0. Objects are 146, with colours held in them: line
+colour R, G, B at 62, fill colour at 76, fill at 88, line style at 89, width at 90
+and flags at 120.
 
 The rest is chunks of tag, u32 length, data, and a u32 checksum that the length
 includes. The checksum is the sum of every byte since the header, as signed
@@ -123,7 +129,7 @@ The first page is the artboard around the others and isn't counted in PDOC.
 | PBOX | object struct |
 | PSGR | geometry, if flag 0x800 is set |
 | PEPS | 536 bytes naming an EPS file at 16, if flag 0x10000 is set and 0x800 isn't |
-| PBMG | 300 bytes naming a bitmap file at 44, with its width and height in pixels as u32 at 2 and 6, used by objects with flag 0x8 |
+| PBMG | 300 bytes naming a bitmap file at 44, the u32 at 100 of the object that shows it at 28, with its width and height in pixels as u32 at 2 and 6, used by objects with flag 0x8 |
 
 Colour: name at 14, u16 R, G, B in 0-15 at 46.
 

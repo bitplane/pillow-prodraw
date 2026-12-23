@@ -7,19 +7,29 @@ from PIL import Image, ImageFile
 from pillow_prodraw import clip, document, render
 
 DEFAULT_DPI = 72
+FONT_UNITS_PER_INCH = 4080  # draws characters at 72 point
 
 
 class ProDrawImageFile(ImageFile.ImageFile):
-    """A clip file or document, with a frame for each of its clips or pages."""
+    """A clip file, font or document, with a frame for each clip, character or page."""
 
     format = "PRODRAW"
     format_description = "Professional Draw"
 
     def _open(self):
         data = self.fp.read()
+        self._units = clip.UNITS_PER_INCH
         try:
             if clip.accepts(data):
                 self._frames = clip.ClipFile.parse(data).clips
+                if self._frames[0].width is not None:
+                    self._units = FONT_UNITS_PER_INCH
+                    boxes = [render.measure(frame.objects) for frame in self._frames]
+                    # Every character gets the same height, so that baselines line up.
+                    self._font_height = [
+                        edge([box[side] for box in boxes if box], default=side // 3)
+                        for edge, side in ((min, 1), (max, 3))
+                    ]
             else:
                 drawing = document.Document.parse(data)
                 self._frames = drawing.pages
@@ -35,14 +45,19 @@ class ProDrawImageFile(ImageFile.ImageFile):
     def _show(self, number):
         frame = self._frames[number]
         if isinstance(frame, clip.Clip):
-            self._bounds = render.measure(frame.objects) or (0, 0, 1, 1)
+            self._bounds = render.measure(frame.objects)
+            if frame.width is not None:
+                left, _, right, _ = self._bounds or (0, 0, 0, 0)
+                top, bottom = self._font_height
+                self._bounds = (min(0, left), top, max(frame.width, right), bottom)
+            self._bounds = self._bounds or (0, 0, 1, 1)
             self.info["name"] = frame.name
         else:
             self._bounds = (0, 0, *frame.size)
             # Bitmaps and EPS drawings are in files of their own.
             self.info.pop("missing", None)
             if frame.missing:
-                self.info["missing"] = frame.missing
+                self.info["missing"] = [link.path for link in frame.missing]
         self._im = None
         self._frame = number
         self._size = self._size_at((DEFAULT_DPI, DEFAULT_DPI))
@@ -51,7 +66,7 @@ class ProDrawImageFile(ImageFile.ImageFile):
     def _size_at(self, dpi):
         left, top, right, bottom = self._bounds
         return tuple(
-            max(1, math.ceil(extent * density / clip.UNITS_PER_INCH))
+            max(1, math.ceil(extent * density / self._units))
             for extent, density in zip((right - left, bottom - top), dpi, strict=True)
         )
 
@@ -95,4 +110,4 @@ def accepts(prefix):
 
 # There's deliberately no save handler: the format holds shapes, not pixels.
 Image.register_open(ProDrawImageFile.format, ProDrawImageFile, accepts)
-Image.register_extensions(ProDrawImageFile.format, [".clips", ".clp", ".pdraw"])
+Image.register_extensions(ProDrawImageFile.format, [".clips", ".clp", ".pdraw", ".pdfont"])

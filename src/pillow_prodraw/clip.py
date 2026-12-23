@@ -12,6 +12,7 @@ UNITS_PER_INCH = 76800
 ANGLE_SCALE = 10000  # angles are stored as radians times this
 
 MAGIC = b"PDPF"
+FONT_MAGIC = b"PDFF"
 
 # Object flags
 CLOSED = 0x00000010
@@ -81,12 +82,14 @@ class DrawObject:
     fill_colour: tuple = (0, 0, 0)
     gradient: Gradient | None = None
     character: str | None = None
+    baseline: tuple | None = None  # start and end points, for the first contour of a letter
 
 
 @dataclass
 class Clip:
     name: str
     objects: list
+    width: int | None = None  # how far to move along after it, in a font
 
 
 @dataclass
@@ -99,9 +102,17 @@ class ClipFile:
         """Read a whole clip file."""
         return _Parser(data).file()
 
+    def to_bytes(self):
+        """Write a clip file as PDraw 3 does. Colours are rounded to its 16 levels."""
+        from pillow_prodraw import writer
+
+        return writer.clip_file(self)
+
 
 def accepts(prefix):
-    return prefix[:4] == MAGIC and prefix[8:12] in (b"COLR", b"CFIN")
+    return (prefix[:4] == MAGIC and prefix[8:12] in (b"COLR", b"CFIN")) or (
+        prefix[:4] == FONT_MAGIC and prefix[8:12] == b"CLIP"
+    )
 
 
 def rgb(levels):
@@ -118,7 +129,7 @@ def _fields(tag, data, layout):
     return struct.unpack_from(layout, data)
 
 
-def shape(kind, data, scale=(1, 1)):
+def shape(kind, data, scale=(1, 1), number="i"):
     """Read the geometry of an object."""
 
     def pairs(values):
@@ -126,7 +137,7 @@ def shape(kind, data, scale=(1, 1)):
 
     if kind == b"BEZ4":
         (count,) = _fields(kind, data, ">H")
-        values = _fields(kind, data, f">2x{count * 6}i")
+        values = _fields(kind, data, f">2x{count * 6}{number}")
         points = pairs(values)
         return Bezier([tuple(points[i : i + 3]) for i in range(0, len(points), 3)])
     if kind == b"CIRC":
@@ -171,6 +182,7 @@ class _Parser:
             raise FormatError("Not a Professional Draw clip file")
         self.chunks = self._chunks(data)
         self.palette = []
+        self.is_font = data[:4] == FONT_MAGIC
 
     @staticmethod
     def _chunks(data):
@@ -211,6 +223,8 @@ class _Parser:
         for tag, data in self.chunks:
             if tag == b"CLNM":
                 clip.name = text(data)
+            elif tag == b"VBOX" and self.is_font:
+                clip.width = _fields(tag, data, ">8xi")[0]
             elif tag == b"SCLF":
                 units = _fields(tag, data, ">2i")
                 if min(units) <= 0:
@@ -238,7 +252,7 @@ class _Parser:
             return self.palette[index] if index < len(self.palette) else (0, 0, 0)
 
         (flags,) = read(b"OFLG", ">I", (0,))
-        geometry = shape(kind, parts.get(b"DATA", b""), scale)
+        geometry = shape(kind, parts.get(b"DATA", b""), scale, "h" if self.is_font else "i")
         if isinstance(geometry, Bezier) and flags & CLOSED and len(geometry.knots) > 1:
             geometry.knots[0] = (geometry.knots[0][0], *geometry.knots[-1][1:])
         if b"DBOX" in parts and b"VBOX" in parts:
@@ -249,6 +263,9 @@ class _Parser:
             geometry = _moved(geometry, *bounds[:2])
 
         line, style, width = read(b"LINE", ">HBxi", (0, MITER, 0))
+        # Version 1 leaves out the pairs it doesn't use.
+        pairs = min(3, max(0, len(parts.get(b"LINE", b"")) - 8) // 8)
+        dashes = [*read(b"LINE", f">8x{pairs * 2}i", ()), *[0] * (6 - pairs * 2)] if pairs else []
         fill_index, fill = read(b"FILL", ">HH", (0, NO_FILL))
         gradient = None
         if b"GRAD" in parts:
@@ -260,6 +277,10 @@ class _Parser:
                 centre=(x / 1000, y / 1000),
                 angle=math.degrees(angle / ANGLE_SCALE),
             )
+        baseline = character = None
+        if b"STXT" in parts:
+            *baseline, character = read(b"STXT", ">4ic", None)
+            baseline, character = tuple(baseline), character.decode("latin-1")
         return DrawObject(
             shape=geometry,
             bounds=bounds,
@@ -267,9 +288,10 @@ class _Parser:
             line_colour=colour(line, b"LCOL"),
             line_width=max(0, width),
             line_style=style,
-            dashes=list(read(b"LINE", ">8x6i", ())) if len(parts.get(b"LINE", b"")) >= 32 else [],
+            dashes=dashes,
             fill=GRADIENT_FILL if gradient else fill,
             fill_colour=colour(fill_index, b"FCOL"),
             gradient=gradient,
-            character=read(b"STXT", ">16xc", None)[0].decode("latin-1") if b"STXT" in parts else None,
+            character=character,
+            baseline=baseline,
         )

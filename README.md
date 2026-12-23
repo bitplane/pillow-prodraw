@@ -3,6 +3,8 @@
 A [Pillow](https://pillow.readthedocs.io/) plugin that opens documents and
 clips from Professional Draw, Gold Disk's vector drawing program for the Amiga.
 
+![A sunset drawn in Professional Draw 3.03 and opened with this plugin](docs/sunset.png)
+
 ```bash
 pip install pillow-prodraw
 ```
@@ -25,8 +27,20 @@ the file's RGB ones, not its CMYK separations.
 
 Documents and single pages from versions 1 to 3 can be read. Bitmaps and EPS
 drawings are kept in files of their own, so they aren't drawn; a page that uses
-them has their kinds in `image.info["missing"]`.
+them has their Amiga paths in `image.info["missing"]`.
 
-There's no saving, as the format holds shapes and not pixels.
+Fonts (`.pdfont`) have a frame for each character, at 72 point unless you load
+them at another size.
+
+`Image.save()` can't write these, as the format holds shapes and not pixels. The
+shapes themselves can be written as clips, which Professional Draw 3 opens:
+
+```python
+from pillow_prodraw import Clip, ClipFile, Document
+
+document = Document.parse(open("drawing.pdraw", "rb").read())
+clips = [Clip(f"Page {n}", page.objects) for n, page in enumerate(document.pages, 1)]
+open("drawing.clips", "wb").write(ClipFile(document.colours, clips).to_bytes())
+```
 
 What's known about the format is in [docs/format.md](docs/format.md).

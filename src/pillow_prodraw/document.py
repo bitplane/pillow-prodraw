@@ -20,6 +20,8 @@ DOCUMENT_SIZE = 258
 BITMAP_SIZE = 300
 EPS_SIZE = 536
 
+ALPHA = 1.1
+
 # Version 1 files leave these out of their palette.
 BUILT_IN = {"Black": (0, 0, 0), "White": (255, 255, 255)} | {
     f"Grey {percent}%": (level * 17,) * 3
@@ -38,10 +40,19 @@ SHAPES = {BEZIER: b"BEZ4", ELLIPSE: b"CIRC", GRID: b"GRID"}
 
 
 @dataclass
+class LinkedFile:
+    """A picture on a page that's kept in a file of its own."""
+
+    kind: str  # "bitmap" or "eps"
+    bounds: tuple
+    path: str = ""  # on the Amiga it was made on
+
+
+@dataclass
 class Page:
     size: tuple
     objects: list
-    missing: list = field(default_factory=list)  # kinds of object kept in other files
+    missing: list = field(default_factory=list)  # the LinkedFiles, which aren't drawn
 
 
 @dataclass
@@ -75,6 +86,11 @@ class _Parser:
         if self.version == 1:
             self.box_size, self.colour_size, self.page_size = 104, 64, 86
             settings = 142
+        elif self.version == 2 and self.data[4:].startswith(SIGNATURE + b" V1.1"):
+            # An alpha of 2.0, which PDraw itself can't read any more.
+            self.version = ALPHA
+            self.box_size, self.colour_size, self.page_size = 146, 64, 86
+            settings = 142
         elif self.version == 2:
             self.box_size, self.colour_size, self.page_size = 154, 72, 86
             settings = 130
@@ -86,7 +102,8 @@ class _Parser:
         self.palette_offset = settings + self.page_size + self.box_size
         self.checked = self.offset
         self.total = 0
-        self.palette = dict(BUILT_IN) if self.version == 1 else {}
+        self.links = {}
+        self.palette = dict(BUILT_IN) if self.version < 2 else {}
 
     def take(self, size):
         end = self.offset + size
@@ -145,8 +162,11 @@ class _Parser:
     def bitmaps(self, count):
         for _ in range(count):
             self.begin(b"PBMG")
-            self.take(BITMAP_SIZE)
+            details = self.take(BITMAP_SIZE)
             self.check()
+            # They're matched by what was a pointer in PDraw's memory.
+            if details[28:32] in self.links:
+                self.links[details[28:32]].path = clip.text(details[44:])
         self.check()
 
     def settings(self):
@@ -178,16 +198,18 @@ class _Parser:
         self.begin(b"PBOX")
         box = self.take(self.box_size)
         self.check()
-        (flags,) = struct.unpack_from(">I", box, 96)
+        (flags,) = struct.unpack_from(">I", box, 120 if self.version == ALPHA else 96)
         if flags & HAS_SHAPE:
             page.objects.append(self.shape(box, flags))
         elif flags & HAS_EPS:
             self.begin(b"PEPS")
-            self.take(EPS_SIZE)
+            details = self.take(EPS_SIZE)
             self.check()
-            page.missing.append("eps")
+            page.missing.append(LinkedFile("eps", struct.unpack_from(">4i", box, 28), clip.text(details[16:])))
         elif flags & HAS_BITMAP:
-            page.missing.append("bitmap")
+            link = LinkedFile("bitmap", struct.unpack_from(">4i", box, 28))
+            page.missing.append(link)
+            self.links[box[100:104]] = link
 
     def shape(self, box, flags):
         # The length leaves out the gradient's colour name, so it's no use here.
@@ -203,6 +225,17 @@ class _Parser:
         names = [clip.text(self.take(NAME_SIZE)) for _ in range(3 if has_gradient else 2)]
         self.check()
 
+        if self.version == ALPHA:
+            return clip.DrawObject(
+                shape=shape,
+                bounds=struct.unpack_from(">4i", box, 28),
+                flags=flags,
+                line_colour=clip.rgb(box[62:65]),
+                line_width=max(0, struct.unpack_from(">i", box, 90)[0]),
+                line_style=box[89],
+                fill=box[88],
+                fill_colour=clip.rgb(box[76:79]),
+            )
         fill, style, width = struct.unpack_from(">BBi", box, 64)
         gradient = None
         if has_gradient and fill == clip.GRADIENT_FILL:
@@ -214,6 +247,7 @@ class _Parser:
                 centre=(x / 1000, y / 1000),
                 angle=angle / 10,
             )
+        starts_letter = self.version >= 2 and flags & clip.TEXT and flags & clip.COMPOUND_START
         return clip.DrawObject(
             shape=shape,
             bounds=struct.unpack_from(">4i", box, 28),
@@ -225,7 +259,8 @@ class _Parser:
             fill=fill,
             fill_colour=self.colour(box, 120, names[1]),
             gradient=gradient,
-            character=chr(box[152]) if self.version > 1 and flags & clip.TEXT and flags & clip.COMPOUND_START else None,
+            character=chr(box[152]) if starts_letter else None,
+            baseline=struct.unpack_from(">4i", box, 136) if starts_letter else None,
         )
 
     def colour(self, box, offset, name):

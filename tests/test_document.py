@@ -10,14 +10,14 @@ from PIL import Image, ImageChops
 from pillow_prodraw import clip, document
 
 DATA = Path(__file__).parent / "data"
-SAMPLES = ["SailBoat", "HandFlyer", "Clown.pd", "Diner.logo", "TEXTBlend.folio", "shapes.pdraw"]
+PRINTED = [("boat-1.0", 0), ("boat-2.0", 0), ("harbour", 0), ("harbour", 1), ("shapes", 0), ("sunset", 0)]
 
 
 class Builder:
     """Makes a document from parts, starting with the settings of a sample."""
 
     def __init__(self, pages=1, bitmaps=0):
-        sample = (DATA / "Clown.pd").read_bytes()
+        sample = (DATA / "boat-2.0.pdraw").read_bytes()
         self.data = sample[: sample.index(b"PDOC")]
         self.total = struct.unpack(">I", self.data[-4:])[0] + sum(struct.unpack("4b", self.data[-4:]))
         self.chunk(b"PDOC", bytes(258) + struct.pack(">2H", pages, bitmaps))
@@ -44,24 +44,29 @@ def parse(name):
 
 
 @pytest.mark.parametrize(
-    ("name", "objects", "colours"),
+    ("name", "size", "objects"),
     [
-        ("SailBoat", 47, 19),
-        ("HandFlyer", 261, 21),
-        ("Clown.pd", 56, 16),
-        ("Diner.logo", 28, 15),
-        ("TEXTBlend.folio", 13, 15),
+        ("boat-1.0.pdraw", (6, 4), [6]),
+        ("boat-2.0.pdraw", (6, 4), [6]),
+        ("harbour.pdraw", (6, 4), [35, 15]),
+        ("sunset.pdraw", (8, 5), [78]),
     ],
 )
-def test_samples_parse(name, objects, colours):
-    parsed = parse(name)
-    assert (parsed.title, parsed.author, len(parsed.colours)) == (name, "No Author", colours)
-    assert [(page.size, len(page.objects)) for page in parsed.pages] == [((652800, 844800), objects)]
+def test_samples_parse(name, size, objects):
+    pages = parse(name).pages
+    assert [len(page.objects) for page in pages] == objects
+    assert {page.size for page in pages} == {(size[0] * 76800, size[1] * 76800)}
+
+
+def test_titles_and_authors():
+    assert (parse("harbour.pdraw").title, parse("harbour.pdraw").author) == ("harbour.pdraw", "Pillow tests")
+    assert (parse("boat-1.0.pdraw").title, parse("boat-1.0.pdraw").author) == ("boat1", "No Author")
 
 
 def test_text_keeps_its_characters():
-    letters = [item.character for item in parse("Diner.logo").pages[0].objects if item.character]
-    assert "".join(letters) == "DINERDINERCafé 50's"
+    pages = parse("harbour.pdraw").pages
+    letters = ["".join(item.character for item in page.objects if item.character) for page in pages]
+    assert letters == ["PAD Oig", "ADO"]
 
 
 def test_document_and_clips_agree():
@@ -80,52 +85,75 @@ def test_document_and_clips_agree():
             assert a.gradient.angle == pytest.approx(b.gradient.angle, abs=0.01)
 
 
-@pytest.mark.parametrize("name", SAMPLES)
-def test_matches_what_professional_draw_prints(name):
-    printed = Image.open(DATA / "printed" / f"{name.split('.')[0]}.png").convert("RGB")
-    with Image.open(DATA / name) as image:
+@pytest.mark.parametrize(("name", "page"), PRINTED)
+def test_matches_what_professional_draw_prints(name, page):
+    printed = Image.open(DATA / "printed" / f"{name}-{page + 1}.png").convert("RGB")
+    with Image.open(DATA / f"{name}.pdraw") as image:
+        image.seek(page)
         assert image.size == printed.size
         # Draw it bigger and shrink it, so that smoothing hardly matters.
         image.load(size=(printed.width * 3, printed.height * 3))
-        difference = ImageChops.difference(image.reduce(3), printed).convert("L")
-    if name == "SailBoat":
-        # PDraw 3.03 prints version 1's "Grey 7%" as magenta, having renamed it "Grey 07%".
-        difference.paste(0, (190, 507, 204, 521))
-    difference = difference.histogram()
+        difference = ImageChops.difference(image.reduce(3), printed).convert("L").histogram()
     assert sum(difference[40:]) < 0.0005 * printed.width * printed.height
     assert not any(difference[80:])
 
 
 def test_version_1_has_built_in_colours():
-    objects = parse("SailBoat").pages[0].objects
-    assert {item.line_colour for item in objects} == {(0, 0, 0)}
-    assert {(255, 255, 255), (68, 68, 68), (238, 238, 238)} <= {item.fill_colour for item in objects}
+    """The hull's grey line and the sail's white aren't in the file's palette."""
+    objects = parse("boat-1.0.pdraw").pages[0].objects
+    assert (objects[2].line_colour, objects[3].fill_colour) == ((136, 136, 136), (255, 255, 255))
+
+
+def test_versions_agree():
+    """PDraw 2.0 saved the boat again with one colour changed."""
+    first, second = (parse(f"boat-{version}.pdraw").pages[0].objects for version in ("1.0", "2.0"))
+    assert [item.shape for item in first] == [item.shape for item in second]
+    assert [item.dashes for item in first] == [item.dashes for item in second]
+    assert (first[1].fill_colour, second[1].fill_colour) == ((255, 255, 0), (255, 221, 0))
 
 
 def test_page_file_holds_the_same_page():
-    page = parse("Clown.page")
-    original = parse("Clown.pd").pages[0]
+    page = parse("harbour.page")
+    original = parse("harbour.pdraw").pages[0]
     assert len(page.pages) == 1
     assert page.pages[0].size == original.size
     for ours, theirs in zip(page.pages[0].objects, original.objects, strict=True):
-        ours.flags = theirs.flags  # an unknown one was set on saving
         assert ours == theirs
 
 
-@pytest.mark.parametrize(("name", "missing", "bitmaps"), [("bitmap.pdraw", "bitmap", 1), ("eps.pdraw", "eps", 0)])
-def test_real_documents_with_missing_files(name, missing, bitmaps):
-    assert parse(name).bitmaps == bitmaps
-    with Image.open(DATA / name) as image:
+def test_real_document_with_missing_files():
+    document = parse("pictures.pdraw")
+    assert document.bitmaps == 3
+    links = [
+        (link.kind, link.path, link.bounds[0] / 76800, link.bounds[1] / 76800) for link in document.pages[1].missing
+    ]
+    assert links == [
+        ("bitmap", "PDSys:picture.iff", 2, 0.5),
+        ("eps", "PDSys:picture.eps", 4.5, 0.5),
+        ("bitmap", "PDSys:picture2.iff", 0.5, 2.5),
+        ("bitmap", "PDSys:picture.iff", 3, 2.5),
+    ]
+    with Image.open(DATA / "pictures.pdraw") as image:
         assert image.n_frames == 2
         assert "missing" not in image.info
         image.seek(1)
-        assert image.info["missing"] == [missing]
-        assert image.convert("L").getextrema()[0] < 128  # the rectangle is still drawn
+        assert image.info["missing"] == [link[1] for link in links]
+        assert len(image.getcolors()) > 1  # the rectangle is still drawn
+
+
+def test_drawing_from_the_alpha_of_version_2():
+    objects = parse("boat-2.0-alpha.pdraw").pages[0].objects
+    assert [type(item.shape).__name__ for item in objects] == ["Bezier", "Bezier", "Ellipse", "Ellipse", "Grid"]
+    with Image.open(DATA / "boat-2.0-alpha.pdraw") as image:
+        assert (image.size, image.info["title"]) == ((612, 792), "boata")
+        assert image.getpixel((100, 400)) == (0, 0, 255)  # the sea
+        assert image.getpixel((250, 350)) == (255, 0, 0)  # the hull
+        assert image.getpixel((432, 90)) == (255, 255, 0)  # the sun
 
 
 def test_info():
-    with Image.open(DATA / "Clown.pd") as image:
-        assert (image.format, image.n_frames, image.info["title"]) == ("PRODRAW", 1, "Clown.pd")
+    with Image.open(DATA / "boat-2.0.pdraw") as image:
+        assert (image.format, image.n_frames, image.info["title"]) == ("PRODRAW", 1, "boat2")
         assert "missing" not in image.info
 
 
@@ -139,10 +167,12 @@ def test_pages_are_frames_and_missing_files_are_listed():
     builder.page(size=(153600, 76800))
     builder.chunk(b"PBMG", bytes(document.BITMAP_SIZE))
     builder.seal()
-    assert document.Document.parse(builder.data).bitmaps == 1
+    parsed = document.Document.parse(builder.data)
+    assert parsed.bitmaps == 1
+    assert [link.kind for link in parsed.pages[0].missing] == ["bitmap", "eps"]
     with Image.open(io.BytesIO(builder.data)) as image:
         assert (image.n_frames, image.size) == (2, (72, 72))
-        assert image.info["missing"] == ["bitmap", "eps"]
+        assert len(image.info["missing"]) == 2
         image.seek(1)
         assert image.size == (144, 72)
         assert "missing" not in image.info
@@ -150,7 +180,7 @@ def test_pages_are_frames_and_missing_files_are_listed():
 
 @pytest.mark.parametrize("offset", [0x1D0, 0x800, -200, -1])
 def test_damage_is_noticed(offset):
-    data = bytearray((DATA / "Clown.pd").read_bytes())
+    data = bytearray((DATA / "boat-2.0.pdraw").read_bytes())
     data[offset] ^= 0x10
     with pytest.raises(clip.FormatError):
         document.Document.parse(bytes(data))
@@ -163,6 +193,6 @@ def test_truncation_is_noticed(size):
 
 
 def test_other_versions_are_refused():
-    data = b"\x08\x08\x09\x0d" + (DATA / "Clown.pd").read_bytes()[4:]
+    data = b"\x08\x08\x09\x0d" + (DATA / "boat-2.0.pdraw").read_bytes()[4:]
     with pytest.raises(clip.FormatError, match="Not a"):
         document.Document.parse(data)
