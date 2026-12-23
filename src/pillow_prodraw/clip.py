@@ -218,7 +218,7 @@ class _Parser:
         return ClipFile(dict(zip(names, self.palette, strict=True)), clips)
 
     def clip(self):
-        clip = Clip("", [])
+        clip = Clip("", [], width=0 if self.is_font else None)
         scale = (1, 1)
         for tag, data in self.chunks:
             if tag == b"CLNM":

@@ -1,5 +1,6 @@
 """Reading clip files."""
 
+import io
 import struct
 from pathlib import Path
 
@@ -150,6 +151,14 @@ def test_bad_scale_is_refused():
     data = clip_file().replace(chunk(b"CLIP"), chunk(b"CLIP") + chunk(b"SCLF", bytes(8)))
     with pytest.raises(clip.FormatError, match="scale"):
         clip.ClipFile.parse(data)
+
+
+def test_font_character_without_a_width():
+    data = (DATA / "Blocks.pdfont").read_bytes()
+    with Image.open(io.BytesIO(data.replace(b"VBOX", b"XXXX", 1))) as image:
+        for frame in range(image.n_frames):
+            image.seek(frame)
+            image.load()
 
 
 def test_font():

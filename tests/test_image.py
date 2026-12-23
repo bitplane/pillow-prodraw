@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 import pillow_prodraw  # noqa: F401
+from pillow_prodraw import clip, render
 from tests.test_clip import SAMPLES, chunk, clip_file, polygon, raw_object
 
 DATA = Path(__file__).parent / "data"
@@ -130,6 +131,19 @@ def test_dashes_leave_gaps():
     assert short in plain
     image = draw(plain.replace(short, chunk(b"LINE", line)), size=(100, 10))
     assert [image.getpixel((x, 5)) for x in (10, 30, 50, 70, 90)] == [BLACK, WHITE, BLACK, WHITE, BLACK]
+
+
+def test_endless_dashes_are_a_solid_line():
+    """A damaged length could otherwise take hours to draw."""
+    far = 2**31 - 1
+    line = struct.pack(">HBBi6i", 0, 0, 0, far // 10, 1, 1, 0, 0, 0, 0)
+    knots = struct.pack(">H", 2) + struct.pack(">6i", *(0, 0) * 3) + struct.pack(">6i", *(far, 0) * 3)
+    plain = raw_object(b"BEZ4", knots, (0, 0, far, 0), flags=0x1824, line=(0, 0, far // 10), fill=(0, 0))
+    short = chunk(b"LINE", struct.pack(">HBBi", 0, 0, 0, far // 10))
+    data = clip_file(plain.replace(short, chunk(b"LINE", line)))
+    drawing = clip.ClipFile.parse(data).clips[0].objects
+    image = render.render(drawing, (0, -far // 20, far, far // 20), (100, 10))
+    assert image.getcolors() == [(1000, BLACK)]
 
 
 def test_truncated_file_is_not_an_image():

@@ -18,6 +18,7 @@ SUPERSAMPLE = 4
 BAND_PIXELS = 1 << 24  # supersampled pixels to hold at once
 MEASURE_TOLERANCE = model.UNITS_PER_INCH / 1000
 MAX_STEPS = 256
+MAX_DASHES = 20000  # in one contour: only a damaged file needs more
 
 
 @dataclass
@@ -114,7 +115,7 @@ def _strokes(item, contours, tolerance):
     pattern = _dash_pattern(item, tolerance)
     for contour in contours:
         runs = [(contour.points, contour.closed)]
-        if pattern and len(contour.points) > 1:
+        if pattern and 1 < len(contour.points) and geometry.length(contour.points) < MAX_DASHES * sum(pattern):
             runs = [(run, False) for run in geometry.split_dashes(contour.points, contour.closed, pattern)]
         for points, closed in runs:
             yield from geometry.stroke(

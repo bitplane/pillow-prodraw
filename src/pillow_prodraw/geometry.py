@@ -40,6 +40,10 @@ def ellipse_points(centre, radii, angle, tolerance):
     return points
 
 
+def length(points):
+    return sum(math.dist(start, end) for start, end in itertools.pairwise(points))
+
+
 def split_dashes(points, closed, pattern):
     """The runs of a line that a dash pattern leaves drawn."""
     points = points + points[:1] if closed else points
@@ -47,11 +51,11 @@ def split_dashes(points, closed, pattern):
     index, left, drawn = 0, pattern[0], True
     run = [points[0]]
     for start, end in itertools.pairwise(points):
-        length = math.dist(start, end)
+        distance = math.dist(start, end)
         done = 0.0
-        while length - done > left:
+        while distance - done > left:
             done += left
-            t = done / length
+            t = done / distance
             cut = (start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t)
             if drawn:
                 runs.append([*run, cut])
@@ -59,7 +63,7 @@ def split_dashes(points, closed, pattern):
             drawn = not drawn
             index = (index + 1) % len(pattern)
             left = pattern[index]
-        left -= length - done
+        left -= distance - done
         run.append(end)
     if drawn and len(run) > 1:
         runs.append(run)
@@ -79,8 +83,8 @@ def stroke(points, closed, width, *, join="miter", round_caps=False, tolerance=1
     normals = []
     polygons = []
     for (x0, y0), (x1, y1) in itertools.pairwise(ends):
-        length = math.hypot(x1 - x0, y1 - y0)
-        nx, ny = -(y1 - y0) / length * half, (x1 - x0) / length * half
+        distance = math.hypot(x1 - x0, y1 - y0)
+        nx, ny = -(y1 - y0) / distance * half, (x1 - x0) / distance * half
         normals.append((nx, ny))
         polygons.append([(x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny), (x0 - nx, y0 - ny)])
 
