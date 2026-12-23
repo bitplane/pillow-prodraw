@@ -148,7 +148,8 @@ def shape(kind, data, scale=(1, 1), number="i"):
     if kind == b"GRID":
         *values, rows, columns = _fields(kind, data, ">8i2H")
         return Grid(pairs(values), rows, columns)
-    raise FormatError(f"Unknown object type {kind!r}")
+    # PDraw keeps an object it doesn't know, but has nothing to draw for it.
+    return Bezier([])
 
 
 def _extent(geometry):
@@ -254,7 +255,9 @@ class _Parser:
         (flags,) = read(b"OFLG", ">I", (0,))
         geometry = shape(kind, parts.get(b"DATA", b""), scale, "h" if self.is_font else "i")
         if isinstance(geometry, Bezier) and flags & CLOSED and len(geometry.knots) > 1:
-            geometry.knots[0] = (geometry.knots[0][0], *geometry.knots[-1][1:])
+            (start, _, leaving), (end, arriving, _) = geometry.knots[0], geometry.knots[-1]
+            geometry.knots[0] = (start, arriving, leaving)
+            geometry.knots[-1] = (end, arriving, leaving)
         if b"DBOX" in parts and b"VBOX" in parts:
             left, top, right, bottom = read(b"DBOX", ">4i", None)
             bounds = (left * scale[0], top * scale[1], right * scale[0], bottom * scale[1])

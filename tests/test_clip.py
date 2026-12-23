@@ -140,11 +140,19 @@ def test_missing_boxes_are_worked_out(kind, data, bounds):
         assert found.shape.corners[0] == (0, 0)
 
 
-def test_closed_path_starts_with_the_handles_it_ends_with():
+def test_ends_of_a_closed_path_share_their_handles():
     knots = [((0, 0), (1, 1), (2, 2)), ((9, 0), (9, 0), (9, 0)), ((0, 0), (3, 3), (4, 4))]
     raw = struct.pack(">H", 3) + b"".join(struct.pack(">2i", *point) for knot in knots for point in knot)
     found = clip.ClipFile.parse(clip_file(raw_object(b"BEZ4", raw, (0, 0, 9, 9)))).clips[0].objects[0]
-    assert found.shape.knots[0] == ((0, 0), (3, 3), (4, 4))
+    assert found.shape.knots[0] == ((0, 0), (3, 3), (2, 2))
+    assert found.shape.knots[-1] == ((0, 0), (3, 3), (2, 2))
+
+
+def test_unknown_object_draws_nothing():
+    data = clip_file(raw_object(b"OBJ ", b"", (0, 0, 76800, 76800)))
+    assert len(clip.ClipFile.parse(data).clips[0].objects) == 1
+    with Image.open(io.BytesIO(data)) as image:
+        assert image.convert("L").getextrema() == (255, 255)
 
 
 def test_bad_scale_is_refused():

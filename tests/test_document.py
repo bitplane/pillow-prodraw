@@ -121,6 +121,14 @@ def test_version_1_has_built_in_colours():
     assert (objects[2].line_colour, objects[3].fill_colour) == ((136, 136, 136), (255, 255, 255))
 
 
+def test_version_1_in_german():
+    """The bytes after the name's end keep the checksum right."""
+    data = (DATA / "boat-1.0.pdraw").read_bytes()
+    german = data.replace(b"White\0\0\0", b"Wei\xdf\0\x7f\x7e\0")
+    assert german != data
+    assert document.Document.parse(german).pages[0].objects[3].fill_colour == (255, 255, 255)
+
+
 def test_versions_agree():
     """PDraw 2.0 saved the boat again with one colour changed."""
     first, second = (parse(f"boat-{version}.pdraw").pages[0].objects for version in ("1.0", "2.0"))

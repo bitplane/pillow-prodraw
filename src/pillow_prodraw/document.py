@@ -30,6 +30,8 @@ BUILT_IN = {"Black": (0, 0, 0), "White": (255, 255, 255)} | {
     f"Grey {percent}%": (level * 17,) * 3
     for percent, level in ((87, 2), (73, 4), (60, 6), (47, 8), (33, 10), (20, 12), (7, 14))
 }
+# The German version's names. No file has shown what it called the greys.
+GERMAN = {"Schwarz": BUILT_IN["Black"], "Weiß": BUILT_IN["White"]}
 
 # Object flags
 HAS_BITMAP = 0x00000008
@@ -298,7 +300,7 @@ class _Parser:
     def colour(self, box, offset, name):
         """An object's colour, from the palette unless it has one of its own."""
         if self.version == 1:
-            return self.palette.get(name, (0, 0, 0))
+            return self.palette.get(name, GERMAN.get(name, (0, 0, 0)))
         (index,) = struct.unpack_from(">H", box, offset)
         if index != 0xFFFF and name in self.palette:
             return self.palette[name]
