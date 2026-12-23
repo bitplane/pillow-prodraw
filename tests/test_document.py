@@ -1,5 +1,6 @@
 """Reading and drawing documents."""
 
+import datetime
 import io
 import struct
 from pathlib import Path
@@ -141,19 +142,23 @@ def test_real_document_with_missing_files():
     document = parse("pictures.pdraw")
     assert document.bitmaps == 3
     links = [
-        (link.kind, link.path, link.bounds[0] / 76800, link.bounds[1] / 76800) for link in document.pages[1].missing
+        (link.kind, link.path, link.angle, *(round(edge / 76800, 2) for edge in link.bounds))
+        for link in document.pages[1].missing
     ]
+    # Checked by placing the pictures like this on what PDraw prints.
     assert links == [
-        ("bitmap", "PDSys:picture.iff", 2, 0.5),
-        ("eps", "PDSys:picture.eps", 4.5, 0.5),
-        ("bitmap", "PDSys:picture2.iff", 0.5, 2.5),
-        ("bitmap", "PDSys:picture.iff", 3, 2.5),
+        ("bitmap", "PDSys:picture.iff", 0, 2, 0.5, 4.13, 1.97),
+        ("eps", "PDSys:picture.eps", 340, 3.85, 2.15, 4.87, 3.16),
+        ("bitmap", "PDSys:picture2.iff", 30, 1.91, 1.28, 4.04, 2.75),
+        ("bitmap", "PDSys:picture.iff", 0, 3, 2.5, 5.13, 3.97),
     ]
     with Image.open(DATA / "pictures.pdraw") as image:
         assert image.n_frames == 2
         assert "missing" not in image.info
         image.seek(1)
-        assert image.info["missing"] == [link[1] for link in links]
+        missing = image.info["missing"]
+        assert [(link["kind"], link["path"], link["angle"]) for link in missing] == [link[:3] for link in links]
+        assert [tuple(round(edge, 2) for edge in link["box"]) for link in missing] == [link[3:] for link in links]
         assert len(image.getcolors()) > 1  # the rectangle is still drawn
 
 
@@ -171,6 +176,25 @@ def test_info():
     with Image.open(DATA / "boat-2.0.pdraw") as image:
         assert (image.format, image.n_frames, image.info["title"]) == ("PRODRAW", 1, "boat2")
         assert "missing" not in image.info
+        assert "comment" not in image.info
+    with Image.open(DATA / "pictures.pdraw") as image:
+        assert image.info["comment"] == "Turned pictures"
+
+
+@pytest.mark.parametrize("name", ["boat-1.0", "boat-2.0-alpha", "boat-2.0", "harbour"])
+def test_dates(name):
+    with Image.open(DATA / f"{name}.pdraw") as image:
+        assert image.info["created"].date() == image.info["saved"].date() == datetime.date(2026, 12, 23)
+        assert image.info["created"] < image.info["saved"]
+
+
+def test_unset_dates_are_left_out():
+    builder = Builder()
+    builder.page()
+    builder.page()
+    builder.seal()
+    with Image.open(io.BytesIO(builder.data)) as image:
+        assert not {"created", "saved"} & set(image.info)
 
 
 def test_pages_are_frames_and_missing_files_are_listed():

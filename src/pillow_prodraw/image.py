@@ -34,6 +34,9 @@ class ProDrawImageFile(ImageFile.ImageFile):
                 drawing = document.Document.parse(data)
                 self._frames = drawing.pages
                 self.info.update(title=drawing.title, author=drawing.author)
+                for key in ("comment", "created", "saved"):
+                    if value := getattr(drawing, key):
+                        self.info[key] = value
         except clip.FormatError as error:
             raise SyntaxError(str(error)) from error
         self._mode = "RGB"
@@ -57,7 +60,15 @@ class ProDrawImageFile(ImageFile.ImageFile):
             # Bitmaps and EPS drawings are in files of their own.
             self.info.pop("missing", None)
             if frame.missing:
-                self.info["missing"] = [link.path for link in frame.missing]
+                self.info["missing"] = [
+                    {
+                        "path": link.path,
+                        "kind": link.kind,
+                        "box": tuple(edge / clip.UNITS_PER_INCH for edge in link.bounds),
+                        "angle": link.angle,
+                    }
+                    for link in frame.missing
+                ]
         self._im = None
         self._frame = number
         self._size = self._size_at((DEFAULT_DPI, DEFAULT_DPI))

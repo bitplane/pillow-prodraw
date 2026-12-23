@@ -160,7 +160,8 @@ Object, where fields work as in clips unless noted:
 | 65 | u8 line style |
 | 66 | u32 line width |
 | 72 | 3 pairs of dash and gap lengths |
-| 88 | rotation of a bitmap in radians, as a Motorola float |
+| 72 | for a bitmap: scale across and down as Motorola floats, where 1 is 75 pixels to the inch |
+| 88 | clockwise rotation of a bitmap about the middle of DBOX in radians, as a Motorola float; 3.x only |
 | 96 | u32 flags |
 | 104, 120, 154 | line, fill and gradient colours: s16 index, then u8 R, G, B; -1 = not in the palette |
 | 136 | baseline start and end |

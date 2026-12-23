@@ -5,6 +5,8 @@ those of its memory. Each chunk ends with the sum so far of all its bytes, which
 catches a wrong length straight away. See docs/format.md for the layout.
 """
 
+import datetime
+import math
 import struct
 from dataclasses import dataclass, field
 
@@ -21,6 +23,7 @@ BITMAP_SIZE = 300
 EPS_SIZE = 536
 
 ALPHA = 1.1
+EPOCH = datetime.datetime(1978, 1, 1)
 
 # Version 1 files leave these out of their palette.
 BUILT_IN = {"Black": (0, 0, 0), "White": (255, 255, 255)} | {
@@ -46,6 +49,7 @@ class LinkedFile:
     kind: str  # "bitmap" or "eps"
     bounds: tuple
     path: str = ""  # on the Amiga it was made on
+    angle: float = 0  # degrees anticlockwise around the middle of its bounds
 
 
 @dataclass
@@ -62,6 +66,9 @@ class Document:
     colours: dict  # name to RGB
     pages: list
     bitmaps: int = 0  # how many bitmap files it refers to
+    comment: str = ""
+    created: datetime.datetime | None = None  # in the Amiga's local time
+    saved: datetime.datetime | None = None
 
     @classmethod
     def parse(cls, data):
@@ -72,6 +79,18 @@ class Document:
 def accepts(prefix):
     name = prefix[4 : 4 + len(SIGNATURE)]
     return prefix[:4] in DOCUMENTS | PAGES and name != b"" and SIGNATURE.startswith(name)
+
+
+def _date(seconds):
+    """Amiga time. Machines without a clock started from 0."""
+    return EPOCH + datetime.timedelta(seconds=seconds) if seconds else None
+
+
+def _angle(data):
+    """Degrees anticlockwise, from radians clockwise as a Motorola fast float."""
+    mantissa, exponent = int.from_bytes(data[:3], "big"), data[3]
+    turn = math.degrees(math.ldexp(mantissa, (exponent & 0x7F) - 64 - 24))
+    return round(turn if exponent & 0x80 else -turn, 2) % 360
 
 
 class _Parser:
@@ -145,7 +164,17 @@ class _Parser:
         self.bitmaps(bitmap_count)
         if not pages:
             raise FormatError("Document has no pages")
-        return Document(clip.text(details[4:84]), clip.text(details[90:170]), self.palette, pages, bitmap_count)
+        created, saved = struct.unpack_from(">2I", details, 250)
+        return Document(
+            title=clip.text(details[4:84]),
+            author=clip.text(details[90:170]),
+            colours=self.palette,
+            pages=pages,
+            bitmaps=bitmap_count,
+            comment=clip.text(details[170:250]),
+            created=_date(created),
+            saved=_date(saved),
+        )
 
     def page_file(self):
         length = self.begin(b"PPNV")
@@ -205,9 +234,12 @@ class _Parser:
             self.begin(b"PEPS")
             details = self.take(EPS_SIZE)
             self.check()
-            page.missing.append(LinkedFile("eps", struct.unpack_from(">4i", box, 28), clip.text(details[16:])))
+            link = LinkedFile("eps", struct.unpack_from(">4i", box, 28), clip.text(details[16:]))
+            link.angle = _angle(details[528:532]) if self.version == 3 else 0
+            page.missing.append(link)
         elif flags & HAS_BITMAP:
             link = LinkedFile("bitmap", struct.unpack_from(">4i", box, 28))
+            link.angle = _angle(box[88:92]) if self.version == 3 else 0
             page.missing.append(link)
             self.links[box[100:104]] = link
 

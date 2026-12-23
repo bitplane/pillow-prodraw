@@ -26,8 +26,16 @@ Everything is drawn as Professional Draw prints them, on white paper. Colours ar
 the file's RGB ones, not its CMYK separations.
 
 Documents and single pages from versions 1 to 3 can be read. Bitmaps and EPS
-drawings are kept in files of their own, so they aren't drawn; a page that uses
-them has their Amiga paths in `image.info["missing"]`.
+drawings are kept in files of their own, so they aren't drawn. A page that uses
+them lists them in `image.info["missing"]`, each with:
+
+- `path`: where it was on the Amiga
+- `kind`: `bitmap` or `eps`
+- `box`: left, top, right and bottom in inches, before it's turned
+- `angle`: degrees to turn it about its middle, as for `Image.rotate()`
+
+Documents also have a `title` and `author` in `image.info`, and a `comment` and
+the dates they were `created` and `saved` if those were set.
 
 Fonts (`.pdfont`) have a frame for each character, at 72 point unless you load
 them at another size.
