@@ -4,8 +4,9 @@ Lengths are in file units, 76800 to the inch, with y pointing down. See
 docs/format.md for the layout and where each fact about it comes from.
 """
 
+import math
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 UNITS_PER_INCH = 76800
 ANGLE_SCALE = 10000  # angles are stored as radians times this
@@ -21,6 +22,7 @@ COMPOUND_END = 0x00000400
 
 NO_FILL = 0
 SOLID_FILL = 1
+GRADIENT_FILL = 2
 
 RADIAL = 1
 LINEAR = 2
@@ -116,31 +118,59 @@ def _fields(tag, data, layout):
     return struct.unpack_from(layout, data)
 
 
-def shape(kind, data):
+def shape(kind, data, scale=(1, 1)):
     """Read the geometry of an object."""
+
+    def pairs(values):
+        return [(x * scale[0], y * scale[1]) for x, y in zip(values[::2], values[1::2], strict=True)]
+
     if kind == b"BEZ4":
         (count,) = _fields(kind, data, ">H")
         values = _fields(kind, data, f">2x{count * 6}i")
-        points = list(zip(values[::2], values[1::2], strict=True))
+        points = pairs(values)
         return Bezier([tuple(points[i : i + 3]) for i in range(0, len(points), 3)])
     if kind == b"CIRC":
         # The last two values are the ends of an arc, which printing ignores.
         x, y, across, down, angle = _fields(kind, data, ">5i")
-        return Ellipse((x, y), (abs(across), abs(down)), angle / ANGLE_SCALE)
+        centre, (across, down) = pairs((x, y, across, down))
+        return Ellipse(centre, (abs(across), abs(down)), angle / ANGLE_SCALE)
     if kind == b"GRID":
         *values, rows, columns = _fields(kind, data, ">8i2H")
-        return Grid(list(zip(values[::2], values[1::2], strict=True)), rows, columns)
+        return Grid(pairs(values), rows, columns)
     raise FormatError(f"Unknown object type {kind!r}")
 
 
+def _extent(geometry):
+    """The box around an object, for one that came without."""
+    if isinstance(geometry, Ellipse):
+        (x, y), (across, down) = geometry.centre, geometry.radii
+        reach_x = math.hypot(across * math.cos(geometry.angle), down * math.sin(geometry.angle))
+        reach_y = math.hypot(across * math.sin(geometry.angle), down * math.cos(geometry.angle))
+        return x - reach_x, y - reach_y, x + reach_x, y + reach_y
+    points = geometry.corners if isinstance(geometry, Grid) else [point for knot in geometry.knots for point in knot]
+    xs, ys = zip(*(points or [(0, 0)]), strict=True)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _moved(geometry, x, y):
+    def move(points):
+        return [(px - x, py - y) for px, py in points]
+
+    if isinstance(geometry, Ellipse):
+        return replace(geometry, centre=move([geometry.centre])[0])
+    if isinstance(geometry, Grid):
+        return replace(geometry, corners=move(geometry.corners))
+    return Bezier([tuple(move(knot)) for knot in geometry.knots])
+
+
 class _Parser:
+    """Reads chunks as PDraw does: in any order, skipping ones it doesn't know."""
+
     def __init__(self, data):
         if not accepts(data):
             raise FormatError("Not a Professional Draw clip file")
         self.chunks = self._chunks(data)
-        self.tag = self.data = None
         self.palette = []
-        self.advance()
 
     @staticmethod
     def _chunks(data):
@@ -159,116 +189,87 @@ class _Parser:
                 return
         raise FormatError("Clip file has no end marker")
 
-    def advance(self):
-        self.tag, self.data = next(self.chunks, (None, b""))
-
-    def expect(self, tag):
-        if self.tag != tag:
-            raise FormatError(f"Expected {tag!r}, found {self.tag!r}")
-        data = self.data
-        self.advance()
-        return data
-
-    def unpack(self, tag, layout):
-        """Read a required chunk that starts with these fields."""
-        return _fields(tag, self.expect(tag), layout)
-
     def file(self):
-        colours = {}
-        while self.tag == b"COLR":
-            name, levels = self.colour()
-            self.palette.append(levels)
-            colours[name] = levels
-        self.expect(b"CFIN")
-        clips = []
-        while self.tag == b"CLIP":
-            clips.append(self.clip())
-        self.expect(b"CLFN")
+        names, clips = [], []
+        for tag, data in self.chunks:
+            if tag == b"COLR":
+                names.append("")
+                self.palette.append((0, 0, 0))
+            elif tag == b"CNAM" and names:
+                names[-1] = text(data)
+            elif tag == b"SRGB" and names:
+                self.palette[-1] = rgb(_fields(tag, data, ">3H"))
+            elif tag == b"CLIP":
+                clips.append(self.clip())
         if not clips:
             raise FormatError("Clip file has no clips")
-        return ClipFile(colours, clips)
-
-    def colour(self):
-        self.expect(b"COLR")
-        name = text(self.expect(b"CNAM"))
-        levels = rgb(self.unpack(b"SRGB", ">3H"))
-        # Print separations and screens, which RGB output has no use for.
-        while self.tag in (b"PYMC", b"YMCK", b"CFLG", b"CSCR", b"FSCR"):
-            self.advance()
-        return name, levels
+        return ClipFile(dict(zip(names, self.palette, strict=True)), clips)
 
     def clip(self):
-        self.expect(b"CLIP")
-        name = text(self.expect(b"CLNM"))
-        self.expect(b"VBOX")
-        self.expect(b"DBOX")
-        objects = []
-        while self.tag == b"OBJ ":
-            objects.append(self.object())
-        self.expect(b"OFIN")
-        return Clip(name, objects)
+        clip = Clip("", [])
+        scale = (1, 1)
+        for tag, data in self.chunks:
+            if tag == b"CLNM":
+                clip.name = text(data)
+            elif tag == b"SCLF":
+                units = _fields(tag, data, ">2i")
+                if min(units) <= 0:
+                    raise FormatError("Clip has a bad scale")
+                scale = tuple(UNITS_PER_INCH / each for each in units)
+            elif tag == b"OBJ ":
+                clip.objects.append(self.object(data, scale))
+            elif tag == b"OFIN":
+                return clip
+        raise FormatError("Clip has no end marker")
 
-    def paint(self, inline_tag):
-        """Read the inline colour that stands in for one missing from the palette."""
-        if self.tag != inline_tag:
-            return None
-        return rgb(self.unpack(inline_tag, ">3B"))
+    def object(self, kind, scale):
+        parts = {}
+        for tag, data in self.chunks:
+            if tag == b"OEND":
+                break
+            parts[tag] = data
 
-    def indexed(self, index, inline):
-        if inline is not None:
-            return inline
-        if index >= len(self.palette):
-            raise FormatError(f"Colour {index} isn't in the palette")
-        return self.palette[index]
+        def read(tag, layout, default):
+            return _fields(tag, parts[tag], layout) if tag in parts else default
 
-    def object(self):
-        kind = self.expect(b"OBJ ")
-        self.expect(b"VBOX")
-        bounds = self.unpack(b"DBOX", ">4i")
-        (flags,) = self.unpack(b"OFLG", ">I")
+        def colour(index, inline):
+            if inline in parts:
+                return rgb(read(inline, ">3B", None))
+            return self.palette[index] if index < len(self.palette) else (0, 0, 0)
 
-        inline = self.paint(b"LCOL")
-        line = self.expect(b"LINE")
-        index, style, low_style, width = _fields(b"LINE", line, ">HBBi")
-        line_colour = self.indexed(index, inline)
-        # PDraw 3 writes the style in the high byte, and the top byte of the
-        # width, which is always 0, in the low one.
-        style = style or low_style
-        dashes = list(_fields(b"LINE", line, ">8x6i")) if len(line) >= 32 else []
+        (flags,) = read(b"OFLG", ">I", (0,))
+        geometry = shape(kind, parts.get(b"DATA", b""), scale)
+        if isinstance(geometry, Bezier) and flags & CLOSED and len(geometry.knots) > 1:
+            geometry.knots[0] = (geometry.knots[0][0], *geometry.knots[-1][1:])
+        if b"DBOX" in parts and b"VBOX" in parts:
+            left, top, right, bottom = read(b"DBOX", ">4i", None)
+            bounds = (left * scale[0], top * scale[1], right * scale[0], bottom * scale[1])
+        else:
+            bounds = _extent(geometry)
+            geometry = _moved(geometry, *bounds[:2])
 
-        inline = self.paint(b"FCOL")
-        index, fill = self.unpack(b"FILL", ">HH")
-        fill_colour = self.indexed(index, inline)
-
-        inline = self.paint(b"GCOL")
-        gradient = self.gradient(inline) if self.tag == b"GRAD" else None
-
-        character = None
-        if self.tag == b"STXT":
-            character = self.unpack(b"STXT", ">16xc")[0].decode("latin-1")
-
-        geometry = shape(kind, self.expect(b"DATA"))
-        self.expect(b"OEND")
+        line, style, width = read(b"LINE", ">HBxi", (0, MITER, 0))
+        fill_index, fill = read(b"FILL", ">HH", (0, NO_FILL))
+        gradient = None
+        if b"GRAD" in parts:
+            index, gradient_kind, steps, x, y, angle = read(b"GRAD", ">HHHhhi", None)
+            gradient = Gradient(
+                colour=colour(index, b"GCOL"),
+                kind=gradient_kind,
+                steps=steps,
+                centre=(x / 1000, y / 1000),
+                angle=math.degrees(angle / ANGLE_SCALE),
+            )
         return DrawObject(
             shape=geometry,
             bounds=bounds,
             flags=flags,
-            line_colour=line_colour,
+            line_colour=colour(line, b"LCOL"),
             line_width=max(0, width),
             line_style=style,
-            dashes=dashes,
-            fill=fill,
-            fill_colour=fill_colour,
+            dashes=list(read(b"LINE", ">8x6i", ())) if len(parts.get(b"LINE", b"")) >= 32 else [],
+            fill=GRADIENT_FILL if gradient else fill,
+            fill_colour=colour(fill_index, b"FCOL"),
             gradient=gradient,
-            character=character,
-        )
-
-    def gradient(self, inline):
-        index, kind, steps, x, y, angle = self.unpack(b"GRAD", ">HHHhhi")
-        return Gradient(
-            colour=self.indexed(index, inline),
-            kind=kind,
-            steps=steps,
-            centre=(x / 1000, y / 1000),
-            angle=angle / ANGLE_SCALE * 57.29577951308232,
+            character=read(b"STXT", ">16xc", None)[0].decode("latin-1") if b"STXT" in parts else None,
         )

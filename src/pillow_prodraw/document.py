@@ -1,6 +1,6 @@
-"""Reads Professional Draw 2 and 3 documents.
+"""Reads Professional Draw documents and single page files.
 
-A document is made of copies of the program's structs, so the offsets here are
+These are made of copies of the program's structs, so the offsets here are
 those of its memory. Each chunk ends with the sum so far of all its bytes, which
 catches a wrong length straight away. See docs/format.md for the layout.
 """
@@ -12,12 +12,19 @@ from pillow_prodraw import clip
 from pillow_prodraw.clip import FormatError
 
 SIGNATURE = b"Professional Draw"
+DOCUMENTS = {b"\x08\x08\x09\x0c": 1, b"\x08\x08\x09\x0e": 2, b"\x08\x08\x09\x0f": 3}
+PAGES = {b"\x0c\x09\x08\x08": 1, b"\x0e\x09\x08\x08": 2, b"\x0f\x09\x08\x08": 3}
 HEADER_SIZE = 106
-COLOUR_SIZE = 72
 NAME_SIZE = 32
 DOCUMENT_SIZE = 258
 BITMAP_SIZE = 300
 EPS_SIZE = 536
+
+# Version 1 files leave these out of their palette.
+BUILT_IN = {"Black": (0, 0, 0), "White": (255, 255, 255)} | {
+    f"Grey {percent}%": (level * 17,) * 3
+    for percent, level in ((87, 2), (73, 4), (60, 6), (47, 8), (33, 10), (20, 12), (7, 14))
+}
 
 # Object flags
 HAS_BITMAP = 0x00000008
@@ -52,29 +59,34 @@ class Document:
 
 
 def accepts(prefix):
-    return prefix[:3] == b"\x08\x08\x09" and prefix[4:].startswith(SIGNATURE[: len(prefix) - 4]) and len(prefix) > 4
+    name = prefix[4 : 4 + len(SIGNATURE)]
+    return prefix[:4] in DOCUMENTS | PAGES and name != b"" and SIGNATURE.startswith(name)
 
 
 class _Parser:
     def __init__(self, data):
-        if not accepts(data[:HEADER_SIZE]):
+        if not accepts(data):
             raise FormatError("Not a Professional Draw document")
         self.data = data
         self.offset = 0
-        header = self.take(HEADER_SIZE)
-        if header[3] == 0x0E:
-            self.box_size, self.page_size, extra = 154, 86, 0
-        elif header[3] == 0x0F:
-            self.box_size, colour_size, self.page_size = struct.unpack(">3I", self.take(24)[:12])
-            if self.box_size < 180 or self.page_size < 86 or colour_size != COLOUR_SIZE:
-                raise FormatError("Document has unknown record sizes")
-            extra = 22
+        magic = self.take(HEADER_SIZE)[:4]
+        self.is_page = magic in PAGES
+        self.version = (DOCUMENTS | PAGES)[magic]
+        if self.version == 1:
+            self.box_size, self.colour_size, self.page_size = 104, 64, 86
+            settings = 142
+        elif self.version == 2:
+            self.box_size, self.colour_size, self.page_size = 154, 72, 86
+            settings = 130
         else:
-            raise FormatError("Only Professional Draw 2 and 3 documents can be read")
-        self.palette_offset = 130 + extra + self.page_size + self.box_size
+            self.box_size, self.colour_size, self.page_size = struct.unpack(">3I", self.take(24)[:12])
+            settings = 152
+            if self.box_size < 180 or self.page_size < 86 or self.colour_size != 72:
+                raise FormatError("Document has unknown record sizes")
+        self.palette_offset = settings + self.page_size + self.box_size
         self.checked = self.offset
         self.total = 0
-        self.palette = {}
+        self.palette = dict(BUILT_IN) if self.version == 1 else {}
 
     def take(self, size):
         end = self.offset + size
@@ -104,6 +116,8 @@ class _Parser:
             raise FormatError("Document is damaged: its checksum is wrong")
 
     def document(self):
+        if self.is_page:
+            return self.page_file()
         self.settings()
         self.begin(b"PDOC")
         details = self.take(DOCUMENT_SIZE)
@@ -111,26 +125,44 @@ class _Parser:
         self.check()
         self.page()  # the artboard around the pages, which doesn't print
         pages = [self.page() for _ in range(page_count)]
-        for _ in range(bitmap_count):
+        self.bitmaps(bitmap_count)
+        if not pages:
+            raise FormatError("Document has no pages")
+        return Document(clip.text(details[4:84]), clip.text(details[90:170]), self.palette, pages, bitmap_count)
+
+    def page_file(self):
+        length = self.begin(b"PPNV")
+        end = self.offset + length
+        self.colours()
+        bitmap_count = self.number()
+        if self.offset + 4 != end:
+            raise FormatError("Page settings are the wrong size")
+        self.check()
+        page = self.page()
+        self.bitmaps(bitmap_count)
+        return Document("", "", self.palette, [page], bitmap_count)
+
+    def bitmaps(self, count):
+        for _ in range(count):
             self.begin(b"PBMG")
             self.take(BITMAP_SIZE)
             self.check()
         self.check()
-        if not pages:
-            raise FormatError("Document has no pages")
-        return Document(clip.text(details[4:84]), clip.text(details[90:170]), self.palette, pages, bitmap_count)
 
     def settings(self):
         length = self.begin(b"PENV")
         end = self.offset + length - 4
         self.take(self.palette_offset)
-        for _ in range(self.number()):
-            colour = self.take(COLOUR_SIZE)
-            self.palette[clip.text(colour[14:46])] = clip.rgb(struct.unpack_from(">3H", colour, 46))
+        self.colours()
         if self.offset > end:
             raise FormatError("Document settings are too short")
         self.take(end - self.offset)
         self.check()
+
+    def colours(self):
+        for _ in range(self.number()):
+            colour = self.take(self.colour_size)
+            self.palette[clip.text(colour[14:46])] = clip.rgb(struct.unpack_from(">3H", colour, 46))
 
     def page(self):
         self.begin(b"PPAG")
@@ -167,13 +199,13 @@ class _Parser:
             shape = clip.shape(SHAPES[kind], struct.pack(">H", count) + self.take(count * 24))
         else:
             shape = clip.shape(SHAPES[kind], self.take(28 if kind == ELLIPSE else 36))
-        has_gradient = self.box_size > 154
+        has_gradient = self.version == 3
         names = [clip.text(self.take(NAME_SIZE)) for _ in range(3 if has_gradient else 2)]
         self.check()
 
         fill, style, width = struct.unpack_from(">BBi", box, 64)
         gradient = None
-        if has_gradient and fill == 2:
+        if has_gradient and fill == clip.GRADIENT_FILL:
             x, y, angle, steps = struct.unpack_from(">hhhH", box, 172)
             gradient = clip.Gradient(
                 colour=self.colour(box, 154, names[2]),
@@ -193,11 +225,13 @@ class _Parser:
             fill=fill,
             fill_colour=self.colour(box, 120, names[1]),
             gradient=gradient,
-            character=chr(box[152]) if flags & clip.TEXT and flags & clip.COMPOUND_START else None,
+            character=chr(box[152]) if self.version > 1 and flags & clip.TEXT and flags & clip.COMPOUND_START else None,
         )
 
     def colour(self, box, offset, name):
         """An object's colour, from the palette unless it has one of its own."""
+        if self.version == 1:
+            return self.palette.get(name, (0, 0, 0))
         (index,) = struct.unpack_from(">H", box, offset)
         if index != 0xFFFF and name in self.palette:
             return self.palette[name]

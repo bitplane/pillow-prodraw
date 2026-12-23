@@ -10,7 +10,7 @@ from PIL import Image, ImageChops
 from pillow_prodraw import clip, document
 
 DATA = Path(__file__).parent / "data"
-SAMPLES = ["Clown.pd", "Diner.logo", "TEXTBlend.folio", "shapes.pdraw"]
+SAMPLES = ["SailBoat", "HandFlyer", "Clown.pd", "Diner.logo", "TEXTBlend.folio", "shapes.pdraw"]
 
 
 class Builder:
@@ -44,7 +44,14 @@ def parse(name):
 
 
 @pytest.mark.parametrize(
-    ("name", "objects", "colours"), [("Clown.pd", 56, 16), ("Diner.logo", 28, 15), ("TEXTBlend.folio", 13, 15)]
+    ("name", "objects", "colours"),
+    [
+        ("SailBoat", 47, 19),
+        ("HandFlyer", 261, 21),
+        ("Clown.pd", 56, 16),
+        ("Diner.logo", 28, 15),
+        ("TEXTBlend.folio", 13, 15),
+    ],
 )
 def test_samples_parse(name, objects, colours):
     parsed = parse(name)
@@ -80,9 +87,40 @@ def test_matches_what_professional_draw_prints(name):
         assert image.size == printed.size
         # Draw it bigger and shrink it, so that smoothing hardly matters.
         image.load(size=(printed.width * 3, printed.height * 3))
-        difference = ImageChops.difference(image.reduce(3), printed).convert("L").histogram()
+        difference = ImageChops.difference(image.reduce(3), printed).convert("L")
+    if name == "SailBoat":
+        # PDraw 3.03 prints version 1's "Grey 7%" as magenta, having renamed it "Grey 07%".
+        difference.paste(0, (190, 507, 204, 521))
+    difference = difference.histogram()
     assert sum(difference[40:]) < 0.0005 * printed.width * printed.height
     assert not any(difference[80:])
+
+
+def test_version_1_has_built_in_colours():
+    objects = parse("SailBoat").pages[0].objects
+    assert {item.line_colour for item in objects} == {(0, 0, 0)}
+    assert {(255, 255, 255), (68, 68, 68), (238, 238, 238)} <= {item.fill_colour for item in objects}
+
+
+def test_page_file_holds_the_same_page():
+    page = parse("Clown.page")
+    original = parse("Clown.pd").pages[0]
+    assert len(page.pages) == 1
+    assert page.pages[0].size == original.size
+    for ours, theirs in zip(page.pages[0].objects, original.objects, strict=True):
+        ours.flags = theirs.flags  # an unknown one was set on saving
+        assert ours == theirs
+
+
+@pytest.mark.parametrize(("name", "missing", "bitmaps"), [("bitmap.pdraw", "bitmap", 1), ("eps.pdraw", "eps", 0)])
+def test_real_documents_with_missing_files(name, missing, bitmaps):
+    assert parse(name).bitmaps == bitmaps
+    with Image.open(DATA / name) as image:
+        assert image.n_frames == 2
+        assert "missing" not in image.info
+        image.seek(1)
+        assert image.info["missing"] == [missing]
+        assert image.convert("L").getextrema()[0] < 128  # the rectangle is still drawn
 
 
 def test_info():
@@ -125,6 +163,6 @@ def test_truncation_is_noticed(size):
 
 
 def test_other_versions_are_refused():
-    data = b"\x08\x08\x09\x0c" + (DATA / "Clown.pd").read_bytes()[4:]
-    with pytest.raises(clip.FormatError, match="2 and 3"):
+    data = b"\x08\x08\x09\x0d" + (DATA / "Clown.pd").read_bytes()[4:]
+    with pytest.raises(clip.FormatError, match="Not a"):
         document.Document.parse(data)

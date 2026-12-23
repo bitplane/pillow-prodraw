@@ -24,7 +24,7 @@ def draw(*objects, size=(100, 100)):
     return image
 
 
-@pytest.mark.parametrize("name", SAMPLES)
+@pytest.mark.parametrize("name", [name for name in SAMPLES if name != "traced.clip"])  # that one is white on white
 def test_samples_draw(name):
     with Image.open(DATA / name) as image:
         assert image.format == "PRODRAW"

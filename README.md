@@ -23,7 +23,7 @@ a document is a frame, and so is each clip in a clip file, with its name in
 Everything is drawn as Professional Draw prints them, on white paper. Colours are
 the file's RGB ones, not its CMYK separations.
 
-Documents from versions 2 and 3 can be read, but not version 1. Bitmaps and EPS
+Documents and single pages from versions 1 to 3 can be read. Bitmaps and EPS
 drawings are kept in files of their own, so they aren't drawn; a page that uses
 them has their kinds in `image.info["missing"]`.
 

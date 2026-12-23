@@ -27,6 +27,7 @@ length 0. A file is a palette followed by any number of named drawings:
 | CFLG | u16 flags **?** |
 | CSCR | u16 halftone angle, u16 density |
 | FSCR | the same as two Motorola FFP floats; 3.x only |
+| SCLF | s32 units per inch for x and y, when not 76800; scales geometry but not line widths. Written by Trace, which leaves out the boxes |
 | VBOX | x0, y0, x1, y1 of what can be seen, roughly |
 | DBOX | the same for the geometry including handles; DATA is relative to x0, y0 |
 | OBJ  | `BEZ4`, `CIRC` or `GRID` |
@@ -36,6 +37,14 @@ length 0. A file is a palette followed by any number of named drawings:
 | GRAD | u16 end colour, u16 1 = radial, 2 = linear, u16 steps, s16 centre x, y as -1000 to 1000 across DBOX, u32 angle |
 | STXT | baseline start and end points, character code, one more byte **?** |
 | LCOL, FCOL, GCOL | 14 bytes, a colour not in the palette: u8 R, G, B in 0-15, B again, 5 u16 of separations **?** |
+
+PDraw's reader (0x70438, objects at 0x70c22) takes the chunks of a clip or object
+in any order and skips unknown ones. If either box of an object is missing, DATA
+is relative to the clip, not DBOX. A colour index that isn't in the palette is
+black. A closed path's first knot takes its handles from the last one.
+
+Soft-Logik's `Convert` finds the same points in every sample, apart from turning
+ellipses into curves.
 
 DATA for each kind of object:
 
@@ -58,6 +67,15 @@ Flags:
 Line styles are 0 mitred, 1 round joins and caps, 2 bevelled, 3 each segment
 stroked by itself.
 
+## Colour and font files
+
+Colour lists are `PPCF`, u32 file size, COLR groups and CFIN.
+
+Fonts (`.pdfont`) are `PDFF`, u32 file size, and then a clip per character with
+no palette or DBOX. CLNM is the character code, VBOX the width, and y is 0 at the
+baseline. Some end with KRNP: u16 count, then 4 byte kerning pairs. This package
+doesn't open either kind.
+
 ## Printing
 
 - Fills are even-odd. A compound shape is one path, painted with its first
@@ -72,13 +90,18 @@ field, so it picks up the top byte of the width.
 
 ## Documents
 
-`08 08 09` and a version byte, a NUL terminated `Professional Draw V2.0` or
-`V3.03`, padding, and at 104 the version again as a u16: 2001 or 3000.
+A document starts `08 08 09 vv`, a page file `vv 09 08 08`. Then comes a NUL
+terminated `Professional Draw V1.0`, `V2.0` or `V3.03`, padding, and at 104 the
+version again as a u16: 1015, 2001 or 3000.
 
-| Byte 3 | Written by | Object, colour and page sizes |
-|--------|------------|-------------------------------|
+| vv | Written by | Object, colour and page sizes |
+|----|------------|-------------------------------|
+| 0x0C | 1.0 | 104, 64, 86 |
 | 0x0E | 2.0 | 154, 72, 86 |
 | 0x0F | 3.03 | 198, 72, 102; given as 3 u32 at 106, then 12 zero bytes |
+
+An alpha of 2.0 wrote `V1.1` with 0x0E and 146 byte objects. PDraw 3.03 calls
+those corrupt, and they can't be read here either.
 
 The rest is chunks of tag, u32 length, data, and a u32 checksum that the length
 includes. The checksum is the sum of every byte since the header, as signed
@@ -86,19 +109,21 @@ bytes, including the tags, lengths and earlier checksums. The data is copies of
 the program's structs, with stale pointers and leftover memory.
 
     PENV PDOC  page  page*  PBMG*  checksum
+    PPNV page PBMG* checksum                  in a page file
     page: PPAG (PBOX [PSGR | PEPS])*
 
 The first page is the artboard around the others and isn't counted in PDOC.
 
 | Tag  | Data |
 |------|------|
-| PENV | settings, then at 370 (2.0) or 452 (3.03) a u16 count of colours, the colours, and more settings |
+| PENV | settings, then at 332 (1.0), 370 (2.0) or 452 (3.03) a u16 count of colours, the colours, and more settings |
+| PPNV | u16 count of colours, the colours, u16 bitmap count |
 | PDOC | 258 bytes with the title at 4 and author at 90, u16 page count, u16 bitmap count |
 | PPAG | page struct with u16 number at 12, width at 14, height at 18, then 4 margins; u16 object count |
 | PBOX | object struct |
 | PSGR | geometry, if flag 0x800 is set |
-| PEPS | 536 bytes naming an EPS file, if flag 0x10000 is set and 0x800 isn't |
-| PBMG | 300 bytes naming a bitmap file, used by objects with flag 0x8 |
+| PEPS | 536 bytes naming an EPS file at 16, if flag 0x10000 is set and 0x800 isn't |
+| PBMG | 300 bytes naming a bitmap file at 44, with its width and height in pixels as u32 at 2 and 6, used by objects with flag 0x8 |
 
 Colour: name at 14, u16 R, G, B in 0-15 at 46.
 
@@ -122,7 +147,12 @@ Object, where fields work as in clips unless noted:
 | 178 | u16 gradient steps |
 
 The gradient fields, from 154, are only in 3.x. Before that, blends were drawn as
-separate objects.
+separate objects. Version 1 objects stop at 104, and have u16 line and fill colour
+indexes at 60 and 62.
+
+Version 1 leaves its first nine colours out of the palette: Black, Grey 87%, 73%,
+60%, 47%, 33%, 20%, 7% and White, at levels 0, 2, 4, 6, 8, 10, 12, 14 and 15. PDraw
+3.03 has "Grey 07%" instead, so it prints Grey 7% as the magenta that's in its place.
 
 PSGR: u16 7 = ellipse, 8 = Bezier, 9 = grid, u16 knot count, geometry as in clip
 DATA without its count, then 32 byte names of the line and fill colours, and in
