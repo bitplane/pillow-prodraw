@@ -24,7 +24,7 @@ length 0. A file is a palette followed by any number of named drawings:
 | SRGB | 4 u16: R, G, B in 0-15, then 0 |
 | PYMC | 4 u16: Y, M, C, K in 0-1023 |
 | YMCK | as PYMC, with black separated out; not in 1.0 |
-| CFLG | u16 flags **?** |
+| CFLG | u16 flags: 2 = a spot colour, 8 = print PYMC or YMCK as they are instead of separating the black; others **?** |
 | CSCR | u16 halftone angle, u16 density |
 | FSCR | the same as two Motorola FFP floats; not in 1.0 |
 | SCLF | s32 units per inch for x and y, when not 76800; scales geometry but not line widths. Written by Trace, which leaves out the boxes |
@@ -66,6 +66,16 @@ Flags:
 | 0x20000, 0x8000 | one contour of a compound shape, such as a letter |
 | 0x2000 | first contour |
 | 0x400 | last contour |
+| 0x8 | bitmap, with 0x4 too |
+| 0x10000 | EPS drawing |
+| 0x800 | has a shape |
+| 0x1000 | in a group, with 0x4000 too; the shapes are still separate |
+| 0x80 | locked |
+| 0x100 | hidden, but only on the screen: it still prints |
+
+These names come from a debugging routine left in PDraw (0x3d9e8). It checks for a
+bitmap first, then a compound shape, an EPS drawing and a shape. A compound shape
+runs from a first contour to a last one, and has the first one's fill and line.
 
 Line styles are 0 mitred, 1 round joins and caps, 2 bevelled, 3 each segment
 stroked by itself.
@@ -88,6 +98,9 @@ count, then 4 byte kerning pairs, which aren't used here. Colour lists aren't op
   bottom for 90 degrees. Radial ones start at the furthest corner of DBOX. Both
   start with the FILL colour.
 
+- Dashes on the edge of a shape are spaced a little differently when PDraw prints to
+  a dot matrix printer. This follows its PostScript.
+
 The junk byte in LINE is a bug: the writer copies two bytes from a one byte
 field, so it picks up the top byte of the width.
 
@@ -107,7 +120,9 @@ An alpha of 2.0 wrote `V1.1` with 0x0E, and PDraw 2.0 and 3.03 call those corrup
 as it does files from 1.0.
 Colours are 64 bytes as in 1.0. Objects are 146, with colours held in them: line
 colour R, G, B at 62, fill colour at 76, fill at 88, line style at 89, width at 90
-and flags at 120.
+and flags at 120. Its "Make Compound Object" only makes a group.
+
+A beta of 1.1 writes the same records as 1.0 and calls them `V1.0`.
 
 The rest is chunks of tag, u32 length, data, and a u32 checksum that the length
 includes. The checksum is the sum of every byte since the header, as signed
@@ -118,17 +133,18 @@ the program's structs, with stale pointers and leftover memory.
     PPNV page PBMG* checksum                  in a page file
     page: PPAG (PBOX [PSGR | PEPS])*
 
-The first page is the artboard around the others and isn't counted in PDOC.
+The first page is the artboard around the others. It isn't counted in PDOC and
+never prints.
 
 | Tag  | Data |
 |------|------|
 | PENV | settings, then at 332 (1.0), 370 (2.0) or 452 (3.03) a u16 count of colours, the colours, and more settings |
 | PPNV | u16 count of colours, the colours, u16 bitmap count |
-| PDOC | 258 bytes with the title at 4 and author at 90, u16 page count, u16 bitmap count |
+| PDOC | 258 bytes with the title at 4, u16 revision at 88, author at 90, comment at 170, and dates created and saved at 250 and 254 as u32 seconds since 1978, u16 page count, u16 bitmap count |
 | PPAG | page struct with u16 number at 12, width at 14, height at 18, then 4 margins; u16 object count |
 | PBOX | object struct |
 | PSGR | geometry, if flag 0x800 is set |
-| PEPS | 536 bytes naming an EPS file at 16, if flag 0x10000 is set and 0x800 isn't |
+| PEPS | 536 bytes naming an EPS file at 16, with its rotation at 528 as for a bitmap, if flag 0x10000 is set and 0x800 isn't |
 | PBMG | 300 bytes naming a bitmap file at 44, the u32 at 100 of the object that shows it at 28, with its width and height in pixels as u32 at 2 and 6, used by objects with flag 0x8 |
 
 Colour: name at 14, u16 R, G, B in 0-15 at 46.
@@ -139,10 +155,12 @@ Object, where fields work as in clips unless noted:
 |--------|-------|
 | 12 | VBOX |
 | 28 | DBOX |
+| 44 | u32 group number, then u32 place in the group, as 3.03 writes them |
 | 64 | u8 fill: 0 none, 1 solid, 2 gradient |
 | 65 | u8 line style |
 | 66 | u32 line width |
 | 72 | 3 pairs of dash and gap lengths |
+| 88 | rotation of a bitmap in radians, as a Motorola float |
 | 96 | u32 flags |
 | 104, 120, 154 | line, fill and gradient colours: s16 index, then u8 R, G, B; -1 = not in the palette |
 | 136 | baseline start and end |
@@ -151,6 +169,7 @@ Object, where fields work as in clips unless noted:
 | 172 | s16 centre x, y |
 | 176 | s16 gradient angle in tenths of a degree |
 | 178 | u16 gradient steps |
+| 182 | object name, 16 bytes; 3.x only |
 
 The gradient fields, from 154, are only in 3.x. Before that, blends were drawn as
 separate objects. Version 1 objects stop at 104, and have u16 line and fill colour

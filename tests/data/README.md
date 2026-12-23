@@ -18,3 +18,7 @@ programs. `sources/` has the scripts and the programs that made the parts.
 
 `printed/` holds what PDraw 3.03 prints for each page: its colour PostScript,
 drawn by Ghostscript at 1152 DPI with `-dUseFastColor=true` and shrunk 16 times.
+
+The `-paintjet` ones are what its own printer output looks like: PDraw 3.03 on an
+emulated Amiga with the HP PaintJet driver, at 180 DPI in 8 colours, caught on the
+serial port.

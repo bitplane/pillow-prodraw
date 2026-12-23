@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 from pillow_prodraw import clip, document
 
@@ -96,6 +96,22 @@ def test_matches_what_professional_draw_prints(name, page):
         difference = ImageChops.difference(image.reduce(3), printed).convert("L").histogram()
     assert sum(difference[40:]) < 0.0005 * printed.width * printed.height
     assert not any(difference[80:])
+
+
+@pytest.mark.parametrize("page", [0, 1])
+def test_matches_a_print_from_the_amiga(page):
+    """The printer only has 8 colours, so blur away the dots before comparing."""
+    blur = ImageFilter.BoxBlur(6)
+    printed = Image.open(DATA / "printed" / f"harbour-{page + 1}-paintjet.png").convert("RGB")
+    with Image.open(DATA / "harbour.pdraw") as image:
+        image.seek(page)
+        image.load(size=printed.size)
+        difference = ImageChops.difference(image.filter(blur), printed.filter(blur)).convert("L")
+    if page == 1:
+        # Here the dashes along this edge are spaced differently from the PostScript ones.
+        difference.paste(0, (630, 280, 1000, 460))
+    assert ImageStat.Stat(difference).mean[0] < 3
+    assert difference.getextrema()[1] < 60
 
 
 def test_version_1_has_built_in_colours():
