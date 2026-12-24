@@ -69,7 +69,7 @@ class ProDrawImageFile(ImageFile.ImageFile):
                     }
                     for link in frame.missing
                 ]
-        self._im = None
+        self._drawn = False
         self._frame = number
         self._size = self._size_at((DEFAULT_DPI, DEFAULT_DPI))
         self.info["dpi"] = (DEFAULT_DPI, DEFAULT_DPI)
@@ -95,7 +95,7 @@ class ProDrawImageFile(ImageFile.ImageFile):
         """Draw the current frame, at 72 DPI unless given a size in pixels or a DPI."""
         if size is not None and dpi is not None:
             raise ValueError("Specify size or dpi, not both")
-        if self._im is not None and size is None and dpi is None:
+        if self._drawn and size is None and dpi is None:
             return Image.Image.load(self)
         target = self._size if size is None else tuple(size)
         if dpi is not None:
@@ -106,7 +106,8 @@ class ProDrawImageFile(ImageFile.ImageFile):
         if len(target) != 2 or any(not isinstance(value, int) or value <= 0 for value in target):
             raise ValueError("Size must be two positive integers")
         Image._decompression_bomb_check(target)
-        self._im = render.render(self._frames[self._frame].objects, self._bounds, target).im
+        self.im = render.render(self._frames[self._frame].objects, self._bounds, target).im
+        self._drawn = True
         self._size = target
         if dpi is not None:
             self.info["dpi"] = dpi
