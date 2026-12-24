@@ -1,7 +1,7 @@
 [project]
 name = "pillow_prodraw"
 description = "Professional Draw (Amiga) image plugin for Pillow"
-version = "0.2.0"
+version = "0.2.1"
 authors = [
     { name = "Gareth Davidson", email = "gaz@bitplane.net" }
 ]
